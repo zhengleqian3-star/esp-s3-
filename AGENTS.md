@@ -62,6 +62,9 @@
        - **彻底关闭所有联网与射频信号**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`），严禁任何后台联网或射频发射；
        - **彻底关闭所有潜在耗电外设**：背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 关震动 `GPIO 4 = 0` + 关闭 ES8311 与 I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；
        - **全按键任意唤醒实现（硬件约束必读）**：因 Badge-5 LCD v2 的 `BTN_OK (GPIO 39)` 与 `BTN_B (GPIO 48)` 不在 ESP32-S3 RTC GPIO（`0~21`）范围内、无法触发 Deep Sleep `EXT0/EXT1`，为满足 **A / B / OK 任意按键均可唤醒**，超长深度待机统一采用 **全断网零射频深度 Light Sleep**：通过 `gpio_wakeup_enable()` 将 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 全部配置为 `GPIO_INTR_LOW_LEVEL` 唤醒源并调用 `esp_sleep_enable_gpio_wakeup()` 后进入 `esp_light_sleep_start()`（关断 Wi-Fi/BLE/全外设后静态电流约 0.24 mA，可待机数周且任意按键毫秒级亮屏恢复）。
+5. **统一双二维码 Wi-Fi 配网规范（凡涉及联网固件必用）**：
+   - 任何需要 Wi-Fi 配网的新固件，统一复用仓库内置的双二维码配网组件 [reference/WiFi-Portal-Kit](reference/WiFi-Portal-Kit/接入说明.md)（`components/wifi_portal`，自带 240×320 RGB565 二维码绘制与 `192.168.4.1` 强制门户，手机先扫码连热点、再扫码输入家庭 Wi-Fi 密码）。
+   - 配网凭据统一保存在默认 NVS `wifi_portal/station_v1`，通过 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)` 接入（任务栈 ≥ 6 KiB，开机自动优先重连，失败自动弹配网二维码，并支持在设置页传 `force_setup=true` 触发重新配网）。
 
 ---
 
@@ -71,6 +74,7 @@
 | --- | --- |
 | 硬件引脚、屏幕、音频、TF 卡、按键 | [docs/hardware-spec.md](docs/hardware-spec.md)、[main/board_pins.h](main/board_pins.h) |
 | 移植新开源固件到 TF 卡 `/OS/` | [docs/os-porting-guide.md](docs/os-porting-guide.md)、[docs/hardware-spec.md](docs/hardware-spec.md) |
+| 新固件接入 Wi-Fi 配网（双二维码） | [reference/WiFi-Portal-Kit/接入说明.md](reference/WiFi-Portal-Kit/接入说明.md)、[reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h](reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h) |
 | 修改多系统启动器 UI / 菜单 / 删除 / 备份 | [main/main.c](main/main.c)、[main/display.c](main/display.c)、[main/input.c](main/input.c)、[gen_cn_font.py](gen_cn_font.py) |
 | 修改启动器刷写 / NVS 隔离 / USB 直传 | [main/flasher.c](main/flasher.c)、[main/sdcard.c](main/sdcard.c)、[main/usb_sync.c](main/usb_sync.c)、[push_os_usb.py](push_os_usb.py) |
 | 修改 Bootloader 或 16 MB 分区布局 | [partitions.csv](partitions.csv)、[bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c) |

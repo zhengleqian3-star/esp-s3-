@@ -39,7 +39,8 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
    - 开启后：无操作 `20~30s` 自动降背光（`GPIO 14` LEDC 15%）；
    - 无操作 `45~60s`（或手动快捷息屏）关背光、发 ST7789 `0x28 (DISPOFF)` + `0x10 (SLPIN)`、拉低 `GPIO 3`（功放）、进 `esp_light_sleep_start()`，支持 `GPIO 1 / 39 / 48` 按键秒唤醒恢复原页面；
    - **超长深度待机（零联网 / 零射频 / 全按键任意唤醒）**：息屏 `10~15 min` 且未充电（`GPIO 42 == 1`）时，必须先保存状态并**彻底关闭所有联网与射频发射**（`esp_wifi_stop/deinit`、关闭 BLE/BT 控制器），关闭屏幕背光（`GPIO 14 = 0`）与 ST7789 睡眠、拉低功放 `GPIO 3 = 0` 与震动 `GPIO 4 = 0`、关闭 ES8311/I2S/ADC、卸载 TF 卡；随后通过 `gpio_wakeup_enable()` 绑定全部按键（`GPIO 1` A 键、`GPIO 39` OK 键、`GPIO 48` B 键，`GPIO_INTR_LOW_LEVEL`）+ `esp_sleep_enable_gpio_wakeup()` 进入全断网深度 `esp_light_sleep_start()`，实现**任意按键毫秒级唤醒**与超长待机（切勿对 `GPIO 39/48` 使用 Deep Sleep `EXT0/EXT1`，ESP32-S3 硬件不支持）。
-7. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
+7. **Wi-Fi 配网（凡联网固件统一复用）**：直接复制 [reference/WiFi-Portal-Kit/components/wifi_portal](../reference/WiFi-Portal-Kit/components/wifi_portal) 到目标工程的 `components/` 目录，按 [接入说明.md](../reference/WiFi-Portal-Kit/接入说明.md) 注册依赖并调用 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)`，实现双二维码扫码配网与 NVS 自动重连（`wifi_portal/station_v1`）。
+8. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
 
 ---
 

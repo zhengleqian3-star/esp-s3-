@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>连接 Wi-Fi</title>
+<style>*{box-sizing:border-box}body{font:17px system-ui;color:#172b36;max-width:26rem;margin:8vh auto;padding:1rem}h1{font-size:1.6rem}label{display:block;margin:1rem 0 .4rem}select,input,button{width:100%;font:inherit;padding:.75rem;border:1px solid #9baab1;border-radius:.5rem;background:white}button{margin-top:1.3rem;background:#075a69;color:white}button:disabled{opacity:.6}p{min-height:1.5em}a{color:#456}</style>
+<h1>连接 Wi-Fi</h1><form id="form"><label for="list">选择 Wi-Fi</label><select id="list"><option value="">手动输入网络名称</option></select><input id="ssid" placeholder="Wi-Fi 名称" aria-label="Wi-Fi 名称" required><label for="pw">Wi-Fi 密码</label><input id="pw" type="password" autocomplete="off"><button id="go">连接</button></form><p role="status" id="msg"></p>
+<script>
+const el=id=>document.getElementById(id),list=el('list'),ssid=el('ssid'),go=el('go'),msg=el('msg');
+function choose(){ssid.hidden=!!list.value;ssid.required=!list.value}
+list.onchange=choose;
+async function scan(){try{const r=await fetch('/networks',{method:'POST'});const {entries}=await r.json();
+const names=new Set(entries.map(x=>new TextDecoder().decode(Uint8Array.from(x.ssid_hex.match(/../g),v=>parseInt(v,16)))));
+for(const n of names)list.add(new Option(n,n),list.options.length-1);
+if(!ssid.value&&names.size){list.selectedIndex=0;choose()}}catch{}}
+scan();
+el('form').onsubmit=async e=>{e.preventDefault();go.disabled=true;msg.textContent='正在连接…';
+try{const res=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:list.value||ssid.value,password:el('pw').value})});
+if(!res.ok)throw Error('请检查 Wi-Fi 名称和密码。');
+for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,900));const {phase}=await (await fetch('/status',{cache:'no-store'})).json();
+if(phase==='saved'){el('form').hidden=true;msg.textContent='连接成功，可以使用卡片机了。';el('pw').value='';return}
+if(phase==='error')throw Error('连接失败，请检查密码后重试。')}
+throw Error('连接超时，请重试。')}catch(err){go.disabled=false;msg.textContent=err.message||'请查看设备屏幕。'}};
+</script></html>
