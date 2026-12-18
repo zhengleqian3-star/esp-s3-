@@ -58,10 +58,10 @@
    - **开启后的三级省电策略**：
      - **自动调暗**（无操作 20~30 秒）：`GPIO 14` 背光 PWM 降至 ~15%。
      - **自动息屏浅休眠**（无操作 45~60 秒，或手动快捷息屏）：关背光 + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 进入 Light Sleep；按任意键（`OK=39 / A=1 / B=48`）即时亮屏恢复（`SLPOUT 0x11` + `DISPON 0x29`），无缝回到原页面。
-     - **超长深度待机（零联网 / 零射频 / 断外设）**（息屏 10~15 分钟且未在充电 `GPIO 42 == 1`）：
+     - **超长深度待机（零联网 / 零射频 / 断外设 + 全按键任意唤醒）**（息屏 10~15 分钟且未在充电 `GPIO 42 == 1`）：
        - **彻底关闭所有联网与射频信号**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`），严禁任何后台联网或射频发射；
-       - **彻底关闭所有潜在耗电外设**：背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 关震动 `GPIO 4 = 0` + 关闭 ES8311 与 I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器，并关闭非必要电源域防止 GPIO 漏电；
-       - 仅保留 **RTC GPIO `BTN_A (GPIO 1)` 低电平唤醒**（注意 ESP32-S3 仅 `GPIO 0~21` 支持 Deep Sleep `EXT0/EXT1` 唤醒，`GPIO 39/48` 不可作 Deep Sleep 唤醒源），随后调用 `esp_deep_sleep_start()` 进入微安级超长待机。
+       - **彻底关闭所有潜在耗电外设**：背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 关震动 `GPIO 4 = 0` + 关闭 ES8311 与 I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；
+       - **全按键任意唤醒实现（硬件约束必读）**：因 Badge-5 LCD v2 的 `BTN_OK (GPIO 39)` 与 `BTN_B (GPIO 48)` 不在 ESP32-S3 RTC GPIO（`0~21`）范围内、无法触发 Deep Sleep `EXT0/EXT1`，为满足 **A / B / OK 任意按键均可唤醒**，超长深度待机统一采用 **全断网零射频深度 Light Sleep**：通过 `gpio_wakeup_enable()` 将 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 全部配置为 `GPIO_INTR_LOW_LEVEL` 唤醒源并调用 `esp_sleep_enable_gpio_wakeup()` 后进入 `esp_light_sleep_start()`（关断 Wi-Fi/BLE/全外设后静态电流约 0.24 mA，可待机数周且任意按键毫秒级亮屏恢复）。
 
 ---
 
