@@ -12,32 +12,37 @@
 
 static const char *TAG = "battery";
 
+// Optional single-point multimeter calibration ratio (Vbat_real / Vbat_adc)
+#define VBAT_CAL_NUM   1000
+#define VBAT_CAL_DEN   1000
+
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static adc_cali_handle_t s_cali = NULL;
 static bool s_inited = false;
 
-// Temporal smoothing & hysteresis state to prevent display jitter
+// Smartphone-grade temporal filter + monotonic discharge anti-rebound state
 static bool s_has_filter = false;
 static int s_filtered_mv = 0;
+static int s_min_mv = 0;
 static int s_reported_pct = -1;
 
 static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a) - (*(const int *)b);
 }
 
-// Piecewise LiPo discharge curve (mV -> %)
-static int mv_to_percent(int mv) {
+// Under-load LiPo discharge curve (calibrated for ESP32-S3 + ST7789 backlight active)
+static int mv_to_percent_loaded(int mv) {
     static const struct { int mv; int pct; } lut[] = {
-        { 3300,   0 },
-        { 3450,   5 },
-        { 3600,  15 },
-        { 3700,  28 },
-        { 3760,  40 },
-        { 3820,  55 },
-        { 3900,  70 },
-        { 4000,  84 },
-        { 4100,  94 },
-        { 4180, 100 },
+        { 3350,   0 },
+        { 3480,   5 },
+        { 3580,  15 },
+        { 3660,  30 },
+        { 3720,  45 },
+        { 3780,  60 },
+        { 3860,  75 },
+        { 3960,  88 },
+        { 4060,  96 },
+        { 4120, 100 },
     };
     const int n = (int)(sizeof(lut) / sizeof(lut[0]));
     if (mv <= lut[0].mv) return 0;
@@ -136,31 +141,43 @@ void battery_read(battery_info_t *out) {
 
     // Badge-5 LCD v2 uses R24=100k / R25=100k (1:1 divider) -> Vbat = Vadc * 2
     int vbat_mv = (sum * 2 + cnt / 2) / cnt;
+    vbat_mv = (int)(((int64_t)vbat_mv * VBAT_CAL_NUM + VBAT_CAL_DEN / 2) / VBAT_CAL_DEN);
 
     // Low-pass EMA filter across reads to eliminate jitter
     if (!s_has_filter || abs(vbat_mv - s_filtered_mv) > 350) {
         s_filtered_mv = vbat_mv;
+        s_min_mv = vbat_mv;
         s_has_filter = true;
     } else {
         s_filtered_mv = (s_filtered_mv * 7 + vbat_mv + 4) / 8;
+        if (s_filtered_mv < s_min_mv) {
+            s_min_mv = s_filtered_mv;
+        }
     }
 
     bool stdby_full = (gpio_get_level(PIN_CHG_STAT) == 0);
+    // Detect active charging rise (voltage climbed >= 60mV above running floor, or >= 4.15V)
+    bool likely_charging = stdby_full || (s_filtered_mv >= s_min_mv + 60) || (s_filtered_mv >= 4150);
+
     out->voltage_mv = s_filtered_mv;
     out->charging = stdby_full;
 
     if (s_filtered_mv >= 2500 && s_filtered_mv <= 4600) {
         out->valid = true;
-        int raw_pct = stdby_full ? 100 : mv_to_percent(s_filtered_mv);
+        int raw_pct = stdby_full ? 100 : mv_to_percent_loaded(s_filtered_mv);
         if (s_reported_pct < 0) {
             s_reported_pct = raw_pct;
+        } else if (stdby_full) {
+            s_reported_pct = 100;
         } else {
             int diff = raw_pct - s_reported_pct;
-            // 2% deadband hysteresis + max +-1% step per refresh to prevent jumpy display
-            if (diff >= 2) {
-                s_reported_pct += (diff > 15) ? diff : 1;
-            } else if (diff <= -2) {
+            if (diff <= -2) {
+                // Smooth downward discharge (max -1% per refresh unless huge drop)
                 s_reported_pct += (diff < -15) ? diff : -1;
+            } else if (diff >= 2 && likely_charging) {
+                // Only allow percentage to climb when genuinely charging (prevents load-relief rebound!)
+                s_reported_pct += (diff > 15) ? diff : 1;
+                s_min_mv = s_filtered_mv - 30;
             }
         }
         if (s_reported_pct < 0) s_reported_pct = 0;
