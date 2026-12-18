@@ -338,9 +338,12 @@ static void show_message(const char *title, const char *msg, uint16_t accent_col
     }
 }
 
-static void reload_sd(void) {
-    sd_unmount();
-    if (sd_mount() == ESP_OK) {
+static void reload_sd(bool force_remount) {
+    if (force_remount || !sd_is_mounted()) {
+        sd_unmount();
+        sd_mount();
+    }
+    if (sd_is_mounted()) {
         s_os_count = sd_scan_os_list(s_os_list, MAX_OS_ITEMS);
         s_fav_count = sd_fav_load(s_fav_list, MAX_OS_ITEMS);
         sd_read_active_os(s_active_os, sizeof(s_active_os));
@@ -536,13 +539,13 @@ static void screen_install_new(void) {
         }
         char boot_target[MAX_OS_NAME];
         if (!usb_sync_is_busy() && usb_sync_take_boot_request(boot_target, sizeof(boot_target))) {
-            reload_sd();
+            reload_sd(false);
             do_switch_os_now(boot_target);
             return;
         }
         if (s_need_reload && !usb_sync_is_busy()) {
             s_need_reload = false;
-            reload_sd();
+            reload_sd(false);
             return;
         }
 
@@ -566,7 +569,7 @@ static void screen_install_new(void) {
         while (1) {
             char bt[MAX_OS_NAME];
             if (!usb_sync_is_busy() && usb_sync_take_boot_request(bt, sizeof(bt))) {
-                reload_sd();
+                reload_sd(false);
                 do_switch_os_now(bt);
                 return;
             }
@@ -583,7 +586,7 @@ static void screen_install_new(void) {
                     esp_err_t err = flasher_backup_current_os("backup_ota0.bin", on_flash_progress, err_msg, sizeof(err_msg));
                     if (err == ESP_OK) {
                         show_message("备份成功", "已保存 backup_ota0.bin", COL_LIME);
-                        reload_sd();
+                        reload_sd(false);
                     } else {
                         show_message("备份失败", err_msg, COL_RED_ALERT);
                     }
@@ -743,7 +746,7 @@ void app_main(void) {
     input_init();
     input_wait_release_all();
 
-    reload_sd();
+    reload_sd(true);
     usb_sync_init(on_usb_progress, on_usb_reload);
 
     int sel = 0;
@@ -761,12 +764,12 @@ void app_main(void) {
         }
         char boot_target[MAX_OS_NAME];
         if (!usb_sync_is_busy() && usb_sync_take_boot_request(boot_target, sizeof(boot_target))) {
-            reload_sd();
+            reload_sd(false);
             do_switch_os_now(boot_target);
         }
         if (s_need_reload && !usb_sync_is_busy()) {
             s_need_reload = false;
-            reload_sd();
+            reload_sd(false);
             sel = 0;
             scroll = 0;
             render_menu(sel, scroll);
@@ -795,7 +798,7 @@ void app_main(void) {
             sel = (sel + 1) % total;
         } else if (ev == INPUT_ALT) {
             battery_read(&s_bat);
-            reload_sd();
+            reload_sd(true);
             sel = 0;
             scroll = 0;
         } else if (ev == INPUT_BACK) {
@@ -816,7 +819,7 @@ void app_main(void) {
                     if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除", true)) {
                         if (sd_delete_os(s_os_list[sel].name)) {
                             show_message("删除成功", "已从内存卡删除", COL_LIME);
-                            reload_sd();
+                            reload_sd(false);
                             sel = 0;
                             scroll = 0;
                         } else {

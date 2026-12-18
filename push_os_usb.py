@@ -234,6 +234,7 @@ def sync_folder(ser: serial.Serial, local_dir: Path, remote_prefix: str, force: 
 
 
 def boot_os(ser: serial.Serial, os_name: str):
+    time.sleep(0.25)
     print(f"Auto-flashing and rebooting directly into {os_name} ...", flush=True)
     ser.reset_input_buffer()
     ser.write(f"MB_BOOT {os_name}\n".encode("utf-8"))
@@ -242,9 +243,9 @@ def boot_os(ser: serial.Serial, os_name: str):
     if line == "BOOTING":
         print(f"OK: Device is switching to {os_name} and rebooting into it now!", flush=True)
     elif line.startswith("ERR"):
-        print(f"Warning: Auto-boot rejected by device: {line}", flush=True)
+        raise RuntimeError(f"Auto-boot rejected by device: {line}")
     else:
-        print("Note: Device did not confirm MB_BOOT (older launcher or already rebooting).", flush=True)
+        raise RuntimeError("Device did not confirm MB_BOOT (check launcher version).")
 
 
 def main():

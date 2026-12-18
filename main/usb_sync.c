@@ -279,17 +279,9 @@ static void usb_sync_task(void *arg) {
             if (!fname[0] || strstr(fname, "..") || strchr(fname, '/') || strchr(fname, '\\')) {
                 usb_write_str("ERR BAD_NAME\n");
             } else {
-                if (!sd_is_mounted()) sd_mount();
-                char full[256];
-                snprintf(full, sizeof(full), "%s/%.95s", OS_DIR_PATH, fname);
-                struct stat st;
-                if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 4096) {
-                    snprintf(s_boot_req_name, sizeof(s_boot_req_name), "%.95s", fname);
-                    s_boot_req_pending = true;
-                    usb_write_str("BOOTING\n");
-                } else {
-                    usb_write_str("ERR NOT_FOUND\n");
-                }
+                snprintf(s_boot_req_name, sizeof(s_boot_req_name), "%.95s", fname);
+                s_boot_req_pending = true;
+                usb_write_str("BOOTING\n");
             }
         }
     }
