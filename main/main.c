@@ -31,6 +31,7 @@ static uint64_t s_sd_total = 0;
 static bool s_sd_space_ok = false;
 
 static battery_info_t s_bat = {0};
+static int s_chg_anim = 0;
 
 static volatile bool s_need_reload = false;
 static volatile bool s_usb_prog_dirty = false;
@@ -91,24 +92,56 @@ static void draw_header(const char *title) {
     // Main title
     disp_draw_utf8(46, 25, title, COL_INK, 120);
 
-    // Golden yellow battery pill on right (x = 172..228, y = 22..44)
-    disp_fill_rect(172, 22, 56, 22, COL_YELLOW_PILL);
-    disp_draw_rect2(172, 22, 56, 22, COL_INK);
-    // Tiny battery terminal nub
-    disp_fill_rect(228, 28, 4, 10, COL_INK);
+    // Smartphone-style battery pill on right (x = 164..228, y = 22..44, w = 64, h = 22)
+    const int bx = 164, by = 22, bw = 64, bh = 22;
+    disp_fill_rect(bx, by, bw, bh, COL_CARD_BG);
+    disp_draw_rect2(bx, by, bw, bh, COL_INK);
+    // Battery terminal nub on right
+    disp_fill_rect(bx + bw, by + 6, 4, 10, COL_INK);
 
-    char bat_txt[16];
     if (s_bat.valid) {
+        int inner_w = bw - 4;
+        int inner_h = bh - 4;
+        int fill_pct = s_bat.percent;
+        uint16_t fill_col = COL_YELLOW_PILL;
+
+        if (s_bat.is_full) {
+            fill_pct = 100;
+            fill_col = COL_LIME;
+        } else if (s_bat.charging) {
+            // Animated flowing charge bar (like smartphone charging status!)
+            int base = (s_bat.percent / 20) * 20;
+            if (base > 80) base = 60;
+            int step = (s_chg_anim % 4); // 0..3
+            fill_pct = base + step * 15;
+            if (fill_pct > 100) fill_pct = 100;
+            if (fill_pct < 20) fill_pct = 20;
+            fill_col = COL_LIME;
+        } else if (s_bat.percent <= 20) {
+            fill_col = COL_RED_ALERT;
+        }
+
+        int fw = (inner_w * fill_pct) / 100;
+        if (fw > 0) {
+            disp_fill_rect(bx + 2, by + 2, fw, inner_h, fill_col);
+        }
+
+        char bat_txt[16];
+        snprintf(bat_txt, sizeof(bat_txt), "%d%%", s_bat.percent);
         if (s_bat.charging) {
-            snprintf(bat_txt, sizeof(bat_txt), "+%d%%", s_bat.percent);
+            // Lightning bolt + percentage
+            disp_draw_lightning(bx + 5, by + 5, COL_INK);
+            disp_draw_text(bx + 15, by + 7, bat_txt, COL_INK, 1, 1);
         } else {
-            snprintf(bat_txt, sizeof(bat_txt), "%d%%", s_bat.percent);
+            int tx = bx + (bw - (int)strlen(bat_txt) * 8) / 2;
+            uint16_t fg = (s_bat.percent <= 20 && fw > bw / 2) ? COL_WHITE_TXT : COL_INK;
+            disp_draw_text(tx, by + 7, bat_txt, fg, 1, 1);
         }
     } else {
-        snprintf(bat_txt, sizeof(bat_txt), "USB");
+        disp_fill_rect(bx + 2, by + 2, bw - 4, bh - 4, COL_YELLOW_PILL);
+        disp_draw_lightning(bx + 7, by + 5, COL_INK);
+        disp_draw_text(bx + 18, by + 7, "USB", COL_INK, 1, 1);
     }
-    int tx = 172 + (56 - (int)strlen(bat_txt) * 8) / 2;
-    disp_draw_text(tx, 29, bat_txt, COL_INK, 1, 1);
 
     // Crisp 2px divider rule under header
     disp_fill_rect(8, 48, LCD_H_RES - 16, 2, COL_INK);
@@ -678,9 +711,9 @@ static void screen_device_info(void) {
         disp_draw_utf8(20, 61, "电池电量", COL_MUTED_INK, 100);
         char b_line[48];
         if (s_bat.valid) {
+            const char *st = s_bat.is_full ? "已充满" : (s_bat.charging ? "充电中" : "电池供电");
             snprintf(b_line, sizeof(b_line), "%d%%  %.2fV %s",
-                     s_bat.percent, s_bat.voltage_mv / 1000.0,
-                     s_bat.charging ? "充电中" : "电池供电");
+                     s_bat.percent, s_bat.voltage_mv / 1000.0, st);
         } else {
             snprintf(b_line, sizeof(b_line), "未接电池 (USB)");
         }
@@ -753,6 +786,7 @@ void app_main(void) {
     int scroll = 0;
     const int visible_rows = 4;
     int64_t last_bat_us = esp_timer_get_time();
+    int64_t last_anim_us = last_bat_us;
 
     render_menu(sel, scroll);
 
@@ -775,16 +809,22 @@ void app_main(void) {
             render_menu(sel, scroll);
         }
 
-        // Refresh battery every 5 seconds while idle
+        // Refresh battery every 5 seconds & animate smartphone charging bar every 450 ms
         int64_t now_us = esp_timer_get_time();
         if (!usb_sync_is_busy() && (now_us - last_bat_us) >= 5000000LL) {
             last_bat_us = now_us;
             battery_info_t nb;
             battery_read(&nb);
-            if (nb.percent != s_bat.percent || nb.charging != s_bat.charging || nb.valid != s_bat.valid) {
+            if (nb.percent != s_bat.percent || nb.charging != s_bat.charging ||
+                nb.is_full != s_bat.is_full || nb.valid != s_bat.valid) {
                 s_bat = nb;
                 render_menu(sel, scroll);
             }
+        } else if (!usb_sync_is_busy() && s_bat.valid && s_bat.charging && !s_bat.is_full &&
+                   (now_us - last_anim_us) >= 450000LL) {
+            last_anim_us = now_us;
+            s_chg_anim = (s_chg_anim + 1) & 3;
+            render_menu(sel, scroll);
         }
 
         input_event_t ev = input_poll(50);

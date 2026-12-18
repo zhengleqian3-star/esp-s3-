@@ -33,6 +33,7 @@ void disp_draw_rect(int x, int y, int w, int h, uint16_t color);
 void disp_draw_rect2(int x, int y, int w, int h, uint16_t color);
 void disp_draw_card(int x, int y, int w, int h, uint16_t fill, bool shadow);
 void disp_draw_dot(int cx, int cy, int r, uint16_t fill, uint16_t border);
+void disp_draw_lightning(int x, int y, uint16_t color);
 void disp_draw_text(int x, int y, const char *text, uint16_t fg, int sx, int sy);
 void disp_draw_utf8(int x, int y, const char *utf8, uint16_t fg, int max_px);
 void disp_draw_progress(int x, int y, int w, int h, int percent, uint16_t bar_col);

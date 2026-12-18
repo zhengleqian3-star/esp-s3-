@@ -5,7 +5,8 @@
 typedef struct {
     int voltage_mv;
     int percent;
-    bool charging;
+    bool charging;   // USB plugged / actively charging or full
+    bool is_full;    // TP4056 STDBY (GPIO 42 == 0)
     bool valid;
 } battery_info_t;
 

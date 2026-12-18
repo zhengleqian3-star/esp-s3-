@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "driver/gpio.h"
+#include "driver/usb_serial_jtag.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
@@ -156,11 +157,13 @@ void battery_read(battery_info_t *out) {
     }
 
     bool stdby_full = (gpio_get_level(PIN_CHG_STAT) == 0);
-    // Detect active charging rise (voltage climbed >= 60mV above running floor, or >= 4.15V)
-    bool likely_charging = stdby_full || (s_filtered_mv >= s_min_mv + 60) || (s_filtered_mv >= 4150);
+    bool usb_conn = usb_serial_jtag_is_connected();
+    // Detect active charging: USB connected, STDBY full, voltage climbed >= 50mV, or >= 4.14V
+    bool likely_charging = stdby_full || usb_conn || (s_filtered_mv >= s_min_mv + 50) || (s_filtered_mv >= 4140);
 
     out->voltage_mv = s_filtered_mv;
-    out->charging = stdby_full;
+    out->charging = likely_charging;
+    out->is_full = stdby_full;
 
     if (s_filtered_mv >= 2500 && s_filtered_mv <= 4600) {
         out->valid = true;

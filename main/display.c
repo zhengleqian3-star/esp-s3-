@@ -336,6 +336,37 @@ void disp_draw_card(int x, int y, int w, int h, uint16_t fill, bool shadow) {
     disp_draw_rect2(x, y, w, h, COL_INK);
 }
 
+void disp_draw_lightning(int x, int y, uint16_t color) {
+    // Crisp 7x11 pixel lightning bolt bitmap
+    static const uint8_t BOLT[11] = {
+        0x18, // ...##..
+        0x30, // ..##...
+        0x60, // .##....
+        0xFC, // ######.
+        0xFE, // #######
+        0x1C, // ...###.
+        0x38, // ..###..
+        0x70, // .###...
+        0x60, // .##....
+        0xC0, // ##.....
+        0x80, // #......
+    };
+    if (!s_fb) return;
+    for (int r = 0; r < 11; r++) {
+        int py = y + r;
+        if (py < 0 || py >= LCD_V_RES) continue;
+        uint8_t bits = BOLT[r];
+        for (int c = 0; c < 7; c++) {
+            if (bits & (0x80 >> c)) {
+                int px = x + c;
+                if (px >= 0 && px < LCD_H_RES) {
+                    s_fb[py * LCD_H_RES + px] = color;
+                }
+            }
+        }
+    }
+}
+
 void disp_draw_dot(int cx, int cy, int r, uint16_t fill, uint16_t border) {
     if (!s_fb) return;
     int r2 = r * r;
