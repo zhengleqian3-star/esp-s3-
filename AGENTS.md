@@ -72,6 +72,8 @@
 6. **大型游戏 / 大资源分离规范（支持 50 MB ~ 数 GB 游戏）**：
    - **代码与资源彻底分离**：游戏引擎/逻辑编译为 `.bin`（≤ 14 MB，建议 ≤ 4 MB 以便秒切系统）；**禁止**把大图片、动画、BGM、配音、全量字库编进 Flash。所有大资源统一放 TF 卡 `/sdcard/GAMES/<game_id>/`（含 `manifest.json`、`sprites/`、`maps/`、`audio/`、`fonts/`、`saves/`），严禁触碰 `/sdcard/OS/`。
    - **8 MB PSRAM 按场景流式加载**：严禁一次性加载全部资源；按关卡/场景用 `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` 加载（安全占用 ≤ 6.5 MB），切关先释放上一关内存；长音频/BGM 从 TF 卡环形缓冲流式播放；大量小图打成 `.pak` 单包减少 `fopen` 卡顿；缺资源包时给出中文提示不得崩溃。
+7. **ESP32-S3 双核 Xtensa 任务栈余量规范（移植 C3 固件必检）**：
+   - 双核 Xtensa ESP32-S3 的寄存器窗口保存帧显著大于单核 RISC-V ESP32-C3，严禁沿用 C3 的极限小栈：`CONFIG_FREERTOS_IDLE_TASK_STACKSIZE` 必须 **≥ 2048 B**，常驻按键/串口/心跳/音频等业务任务栈 **≥ 4096 B**，含 LVGL/网络/日志打印的调度任务 **≥ 8192~12288 B**，防止开机或按键交互时触发栈溢出重启。
 
 ---
 
@@ -79,6 +81,7 @@
 
 | 任务类型 | 修改前必读文件 |
 | --- | --- |
+| 新开智能体开发新玩法（可直接复制提示词） | [docs/agent-prompt.md](docs/agent-prompt.md) |
 | 硬件引脚、屏幕、音频、TF 卡、按键 | [docs/hardware-spec.md](docs/hardware-spec.md)、[main/board_pins.h](main/board_pins.h) |
 | 移植新开源固件到 TF 卡 `/OS/` | [docs/os-porting-guide.md](docs/os-porting-guide.md)、[docs/hardware-spec.md](docs/hardware-spec.md) |
 | 新固件接入 Wi-Fi 配网（双二维码） | [reference/WiFi-Portal-Kit/接入说明.md](reference/WiFi-Portal-Kit/接入说明.md)、[reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h](reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h) |
