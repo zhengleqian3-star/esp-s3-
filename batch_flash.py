@@ -29,7 +29,17 @@ PART_TABLE = pick_bin("partition_table/partition-table.bin", "partition-table.bi
 OTA_DATA = pick_bin("ota_data_initial.bin", "ota_data_initial.bin")
 LAUNCHER = pick_bin("pocket_multiboot.bin", "pocket_multiboot.bin")
 OS_DIR = ROOT / "sd_card_ready" / "OS"
-DEFAULT_OS = OS_DIR / "01_PocketOS.bin"
+
+
+def pick_default_os() -> Path:
+    if OS_DIR.exists():
+        bins = sorted(OS_DIR.glob("*.bin"))
+        if bins:
+            return bins[0]
+    return OS_DIR / "01_PocketOS.bin"
+
+
+DEFAULT_OS = pick_default_os()
 
 
 def find_esp32s3_ports():
