@@ -179,6 +179,115 @@ void sd_write_active_os(const char *name) {
     }
 }
 
+static const char *strip_num_prefix(const char *name) {
+    const char *p = name;
+    while (*p >= '0' && *p <= '9') p++;
+    if (p > name && (*p == '_' || *p == '-' || *p == ' ' || *p == '.')) {
+        while (*p == '_' || *p == '-' || *p == ' ' || *p == '.') p++;
+        if (*p != '\0' && strcasecmp(p, "bin") != 0 && strcasecmp(p, ".bin") != 0) {
+            return p;
+        }
+    }
+    return name;
+}
+
+static void history_rewrite_after_change(const char *deleted_name,
+                                         char (*old_names)[MAX_OS_NAME],
+                                         char (*new_names)[MAX_OS_NAME],
+                                         int map_count) {
+    history_entry_t hist[MAX_HISTORY_ITEMS];
+    int hcnt = sd_history_load(hist, MAX_HISTORY_ITEMS);
+    if (hcnt <= 0) return;
+
+    FILE *f = fopen(HISTORY_FILE, "w");
+    if (!f) return;
+
+    for (int i = 0; i < hcnt; i++) {
+        if (deleted_name && deleted_name[0] && strcasecmp(hist[i].name, deleted_name) == 0) {
+            continue;
+        }
+        const char *out_name = hist[i].name;
+        for (int j = 0; j < map_count; j++) {
+            if (strcasecmp(hist[i].name, old_names[j]) == 0) {
+                out_name = new_names[j];
+                break;
+            }
+        }
+        fprintf(f, "%s|%s\n", hist[i].action[0] ? hist[i].action : "LAUNCH", out_name);
+    }
+    fclose(f);
+}
+
+void sd_renumber_os_list(void) {
+    if (!s_card) return;
+
+    os_entry_t *list = calloc(MAX_OS_ITEMS, sizeof(os_entry_t));
+    char (*new_names)[MAX_OS_NAME] = calloc(MAX_OS_ITEMS, MAX_OS_NAME);
+    char (*old_names)[MAX_OS_NAME] = calloc(MAX_OS_ITEMS, MAX_OS_NAME);
+    if (!list || !new_names || !old_names) {
+        free(list);
+        free(new_names);
+        free(old_names);
+        return;
+    }
+
+    int count = sd_scan_os_list(list, MAX_OS_ITEMS);
+    bool any_change = false;
+    for (int i = 0; i < count; i++) {
+        snprintf(old_names[i], MAX_OS_NAME, "%.95s", list[i].name);
+        const char *base = strip_num_prefix(list[i].name);
+        snprintf(new_names[i], MAX_OS_NAME, "%02u_%.80s", (unsigned)((i + 1) % 100), base);
+        if (strcmp(old_names[i], new_names[i]) != 0) {
+            any_change = true;
+        }
+    }
+
+    if (any_change) {
+        char p1[300], p2[300];
+        // Pass 1: move changed files to temporary names to prevent any collision
+        for (int i = 0; i < count; i++) {
+            if (strcmp(old_names[i], new_names[i]) == 0) continue;
+            snprintf(p1, sizeof(p1), "%s/%.95s", OS_DIR_PATH, old_names[i]);
+            snprintf(p2, sizeof(p2), "%s/.ren_%02d.tmp", OS_DIR_PATH, i + 1);
+            rename(p1, p2);
+
+            snprintf(p1, sizeof(p1), "%s/%.95s.nvs", NVS_DIR_PATH, old_names[i]);
+            snprintf(p2, sizeof(p2), "%s/.ren_%02d.tmp", NVS_DIR_PATH, i + 1);
+            rename(p1, p2);
+        }
+
+        // Pass 2: move temporary files to final sequential names
+        for (int i = 0; i < count; i++) {
+            if (strcmp(old_names[i], new_names[i]) == 0) continue;
+            snprintf(p1, sizeof(p1), "%s/.ren_%02d.tmp", OS_DIR_PATH, i + 1);
+            snprintf(p2, sizeof(p2), "%s/%.95s", OS_DIR_PATH, new_names[i]);
+            rename(p1, p2);
+
+            snprintf(p1, sizeof(p1), "%s/.ren_%02d.tmp", NVS_DIR_PATH, i + 1);
+            snprintf(p2, sizeof(p2), "%s/%.95s.nvs", NVS_DIR_PATH, new_names[i]);
+            rename(p1, p2);
+        }
+
+        // Update .active_os if it was renamed
+        char active[MAX_OS_NAME] = {0};
+        if (sd_read_active_os(active, sizeof(active))) {
+            for (int i = 0; i < count; i++) {
+                if (strcasecmp(active, old_names[i]) == 0 && strcmp(old_names[i], new_names[i]) != 0) {
+                    sd_write_active_os(new_names[i]);
+                    break;
+                }
+            }
+        }
+
+        // Update .history references to renamed files
+        history_rewrite_after_change(NULL, old_names, new_names, count);
+    }
+
+    free(list);
+    free(new_names);
+    free(old_names);
+}
+
 bool sd_delete_os(const char *name) {
     if (!s_card || !name || !name[0]) return false;
     char path[300];
@@ -195,6 +304,10 @@ bool sd_delete_os(const char *name) {
     if (sd_read_active_os(active, sizeof(active)) && strcasecmp(active, name) == 0) {
         remove(ACTIVE_OS_FILE);
     }
+
+    // Remove deleted entry from history, then renumber remaining OS files sequentially
+    history_rewrite_after_change(name, NULL, NULL, 0);
+    sd_renumber_os_list();
     return true;
 }
 

@@ -33,6 +33,7 @@ int sd_scan_os_list(os_entry_t *out_list, int max_items);
 bool sd_read_active_os(char *out_name, size_t max_len);
 void sd_write_active_os(const char *name);
 bool sd_delete_os(const char *name);
+void sd_renumber_os_list(void);
 bool sd_get_space_info(uint64_t *used_bytes, uint64_t *free_bytes, uint64_t *total_bytes);
 void sd_history_record(const char *name, const char *action);
 int sd_history_load(history_entry_t *out_list, int max_items);
