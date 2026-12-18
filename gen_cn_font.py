@@ -1,0 +1,127 @@
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+
+FONT_PATH = r"C:\Users\STG-DEV022\esp\fonts\NotoSansSC-Regular.otf"
+OUT_PATH = Path(r"C:\Users\STG-DEV022\.gemini\antigravity\scratch\pocket-multiboot\main\font_cn16.h")
+
+UI_TEXTS = [
+    "口袋多系统启动器",
+    "未检测到内存卡",
+    "内存卡格式不支持",
+    "请格式化为 FAT32 格式",
+    "请插入 FAT32 格式内存卡",
+    "将固件 .bin 放入 /OS/ 目录",
+    "插卡后按 B 键刷新",
+    "按 B 键重新检测",
+    "当前系统：",
+    "已识别内存卡，共 个系统",
+    "目录 /OS/ 下暂无 .bin 固件",
+    "请复制 ESP32-S3 固件到 /OS/",
+    "备份当前系统到内存卡",
+    "启动当前系统（退出）",
+    "启动当前系统",
+    "当前使用",
+    "旋钮选择 按压确认 B刷新",
+    "按压确认启动  B键刷新",
+    "确认操作",
+    "确认切换到此系统？",
+    "确认退出启动器？",
+    "将直接启动当前系统",
+    "不会修改内部固件",
+    "确认备份当前系统？",
+    "将保存到 /OS/backup_ota0.bin",
+    "大小：",
+    "确认",
+    "取消",
+    "按压:确认    A键:取消",
+    "正在切换系统",
+    "正在备份系统",
+    "正在备份原系统设置...",
+    "正在擦除系统分区...",
+    "正在写入新系统...",
+    "正在校验固件完整性...",
+    "正在恢复系统设置...",
+    "切换完成，正在重启...",
+    "正在读取并备份...",
+    "请勿断电或拔卡！",
+    "写入失败",
+    "备份成功",
+    "备份失败",
+    "已保存 backup_ota0.bin",
+    "按任意键返回...",
+    "按 确认 / A / B 继续",
+    "分区缺失",
+    "无法读取固件文件",
+    "固件超过 3MB 上限",
+    "文件头无效（非ESP固件）",
+    "芯片不匹配（非ESP32-S3）",
+    "读取内存卡出错",
+    "写入 Flash 失败",
+    "固件校验未通过",
+    "设置启动分区失败",
+    "内存不足",
+    "当前分区无有效系统",
+    "无法创建备份文件",
+    "写入内存卡失败",
+    "正在通过 USB 接收固件...",
+    "正在格式化内存卡为 FAT32...",
+    "USB 传输完成",
+    "操作菜单",
+    "切换并启动此系统",
+    "删除此系统镜像",
+    "返回列表",
+    "确认删除此系统？",
+    "将从内存卡永久删除",
+    "删除成功",
+    "删除失败",
+    "已从内存卡删除",
+    "无法删除文件",
+    "（）：？！，。、—",
+]
+
+chars = sorted({ch for s in UI_TEXTS for ch in s if ord(ch) >= 0x80})
+print(f"Unique CJK/symbol chars: {len(chars)}")
+
+font = ImageFont.truetype(FONT_PATH, 14)
+
+lines = [
+    "#pragma once",
+    "#include <stdint.h>",
+    "#include <stddef.h>",
+    "",
+    "typedef struct {",
+    "    uint16_t code;",
+    "    uint8_t bitmap[32]; // 16x16, 2 bytes/row, MSB left",
+    "} cn_glyph16_t;",
+    "",
+    f"static const cn_glyph16_t FONT_CN16[{len(chars)}] = {{",
+]
+
+for ch in chars:
+    img = Image.new("L", (16, 16), 0)
+    draw = ImageDraw.Draw(img)
+    bbox = draw.textbbox((0, 0), ch, font=font)
+    w = bbox[2] - bbox[0]
+    h = bbox[3] - bbox[1]
+    x = (16 - w) // 2 - bbox[0]
+    y = (16 - h) // 2 - bbox[1]
+    draw.text((x, y), ch, fill=255, font=font)
+
+    rows = []
+    for py in range(16):
+        b0 = 0
+        b1 = 0
+        for px in range(8):
+            if img.getpixel((px, py)) >= 110:
+                b0 |= (0x80 >> px)
+        for px in range(8):
+            if img.getpixel((px + 8, py)) >= 110:
+                b1 |= (0x80 >> px)
+        rows.append(f"0x{b0:02X},0x{b1:02X}")
+    lines.append(f"    {{ 0x{ord(ch):04X}, {{ {','.join(rows)} }} }}, // {ch}")
+
+lines.append("};")
+lines.append(f"static const size_t FONT_CN16_COUNT = {len(chars)};")
+
+OUT_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+print(f"Wrote {OUT_PATH} ({OUT_PATH.stat().st_size} bytes)")

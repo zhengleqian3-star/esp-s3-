@@ -1,0 +1,90 @@
+# Badge-5 LCD v2 多系统平台 · AI Agent 开发规范
+
+本文是本工作区（Pocket MultiBoot 及所有适配 Badge-5 LCD v2 的多系统固件）AI 辅助开发的**唯一必读入口**。开始任何修改、移植、编译或烧录任务前，先按下方基线与路由表加载对应上下文。
+
+---
+
+## 一、平台与安全基线
+
+- **目标硬件**：Badge-5 LCD v2（**ESP32-S3 N16R8**，16 MB Flash DIO 40 MHz，8 MB Octal PSRAM，ST7789 240×320 屏，ES8311 音频，旋钮 + A/B 按键，1-bit SDMMC TF 卡，硬件自锁电源开关）。
+- **核心架构（SD 卡多系统，严禁破坏）**：
+  - 设备已安装 **Pocket MultiBoot**（自定义 Bootloader + 兼容原版 Pocket OS 的 16 MB 分区表）。
+  - **正常开机**直接进入当前激活系统（`ota_0`，4 MB）；**开机时按住 A 键（GPIO 1）约 0.2 秒**进入 `launcher`（`0xe70000`，1.6 MB）全中文多系统启动器。
+  - 所有新移植或新开发的系统，默认作为独立 `.bin` 镜像**通过 USB 免拔卡推送至 TF 卡 `/OS/` 目录**，**禁止**擅自整片擦除或覆盖 `0x0`（Bootloader）、`0x8000`（分区表）和 `0xe70000`（启动器），除非用户明确要求更新启动器或批量烧录新机。
+- **单系统镜像体积硬约束**：
+  - 放进 TF 卡 `/OS/` 的任何系统 `.bin` 必须针对 **`esp32s3`** 编译，且体积 **≤ 4 MB（`0x400000` 字节）**（启动器刷入前会自动校验 `magic=0xE9` 与 `chip_id=ESP32-S3`，拒绝非 S3 镜像）。
+- **硬件事实优先级**：
+  1. [docs/hardware-spec.md](docs/hardware-spec.md)（实测验证的权威硬件规格）
+  2. [main/board_pins.h](main/board_pins.h)（启动器引脚定义）
+  3. 已移植参考实现：`C:\Users\STG-DEV022\.gemini\antigravity\scratch\ai-passport-badge5\firmware\passport_device\main\board.cpp`
+  4. 任务所需硬件细节若未在上述来源定义，必须直接询问用户，**不得猜测引脚或电气特性**。
+
+---
+
+## 二、已踩坑工程红线（必须遵守）
+
+1. **SPI2 屏幕 DMA 中转**：ESP32-S3 上严禁把 PSRAM 帧缓存直接传给 `esp_lcd_panel_draw_bitmap()`；必须经过内部 RAM 分配的 `MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL` 条带缓冲中转，并使用 `on_color_trans_done` 信号量同步。
+2. **ST7789 屏幕初始化**：必须使用 Badge-5 LCD v2 实测的 **11 组厂商寄存器（`0xB2~0xE1`）** 并开启 `esp_lcd_panel_invert_color(panel, true)`，否则会出现灰屏或偏色。
+3. **外壳安全边距**：3D 打印外壳顶部会遮挡约 `16~20 px`、底部遮挡约 `8~12 px`，所有顶部标题与底部提示栏必须预留安全边距（建议顶部 `y >= 22`，底部 `y <= 292`）。
+4. **单线程刷屏**：禁止在 USB 传输/网络/输入等后台任务里直接调用 `disp_flush()`；后台任务只更新状态标志与进度值，统一由主线程刷屏，防止 SPI DMA 死锁。
+5. **旋钮与按键约束**：
+   - 旋钮正交编码器每物理一格产生 **4 次跳变**，必须以 `±4` 为一步（设为 `±2` 会导致转一格跳两格）。
+   - 输入扫描任务调用 `vTaskDelay` 时必须保证至少 `1 tick`（100 Hz 下 `pdMS_TO_TICKS(2)` 为 0，会饿死 CPU 触发看门狗）。
+   - Bootloader 触发键仅使用非 Strapping 引脚（如 `GPIO 1` A 键），禁止使用 `GPIO 0 / 3 / 45 / 46`。
+6. **TF 卡格式**：ESP32-S3 FATFS 仅支持 **FAT32**（不支持 exFAT/NTFS）；机内格式化需使用 `64 KB` 簇且只格式化一次，并给任务分配 `≥ 12 KB` 栈空间。
+7. **中文 UI 验收**：新增中文界面文本时，必须先将新增汉字加入 [gen_cn_font.py](gen_cn_font.py) 重新生成 `main/font_cn16.h`（或确认目标固件已内置对应中文字库）；编译通过不代表不缺字。
+8. **Windows 批处理编码**：所有 `.bat` 脚本内容必须保持 **纯 ASCII**，中文交互菜单一律放到 Python 脚本中配合 `PYTHONUTF8=1` 输出，避免 Windows GBK 解析乱码。
+9. **隐私与安全**：禁止提交或外发 Wi-Fi 密码、API Token、设备 MAC 身份备份文件（`Pocket-Backups/`）及未脱敏日志。
+
+---
+
+## 三、按任务加载上下文路由表
+
+| 任务类型 | 修改前必读文件 |
+| --- | --- |
+| 硬件引脚、屏幕、音频、TF 卡、按键 | [docs/hardware-spec.md](docs/hardware-spec.md)、[main/board_pins.h](main/board_pins.h) |
+| 移植新开源固件到 TF 卡 `/OS/` | [docs/os-porting-guide.md](docs/os-porting-guide.md)、[docs/hardware-spec.md](docs/hardware-spec.md) |
+| 修改多系统启动器 UI / 菜单 / 删除 / 备份 | [main/main.c](main/main.c)、[main/display.c](main/display.c)、[main/input.c](main/input.c)、[gen_cn_font.py](gen_cn_font.py) |
+| 修改启动器刷写 / NVS 隔离 / USB 直传 | [main/flasher.c](main/flasher.c)、[main/sdcard.c](main/sdcard.c)、[main/usb_sync.c](main/usb_sync.c)、[push_os_usb.py](push_os_usb.py) |
+| 修改 Bootloader 或 16 MB 分区布局 | [partitions.csv](partitions.csv)、[bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c) |
+| 批量烧录新机或安装到 COM 口 | [batch_flash.py](batch_flash.py)、[install_multiboot.py](install_multiboot.py)、[批量烧录新机.bat](批量烧录新机.bat) |
+
+---
+
+## 四、编译环境与免拔卡部署标准命令（跨电脑通用）
+
+- **ESP-IDF 5.5 自动定位**：优先读取环境变量 `%IDF_PATH%`，其次查找 `%USERPROFILE%\esp\esp-idf` 或 `C:\Espressif\frameworks\esp-idf-v5.5*`（Windows PowerShell 若受执行策略限制，统一通过 `cmd /c` 调用 `export.bat`）。
+- **Xtensa S3 工具链**：若 `export.bat` 未自动将 `xtensa-esp32s3-elf-gcc` 加入 `PATH`，自动查找 `%USERPROFILE%\.espressif\tools\xtensa-esp-elf\*\xtensa-esp-elf\bin` 并前置加入 `PATH`。
+- **Python（含 `esptool` / `pyserial`）**：优先使用 `%USERPROFILE%\.espressif\python_env\idf*_env\Scripts\python.exe`，否则使用系统 `python`（缺依赖时执行 `pip install esptool pyserial`）。
+- **串口自动识别**：设备为 ESP32-S3 USB Serial/JTAG（`VID:PID = 303A:1001`），换电脑后 COM 口号会变化，请动态扫描串口而非写死 `COM12`。
+- **网络代理规则**：如本机开启了 Windows 系统代理（注册表 `ProxyServer`），克隆 GitHub 时走该代理；拉取乐鑫国内组件镜像直连更快。
+
+常用操作（位于本仓库根目录）：
+- **新机批量烧录（无需装 ESP-IDF，有 Python 即可）**：双击 `批量烧录新机.bat`（自动找 Python、自动装依赖、自动识别 ESP32-S3 串口）。
+- **免拔卡推送新系统到 TF 卡 `/OS/`**：
+  ```powershell
+  python push_os_usb.py --port <COM口> <新系统.bin>
+  ```
+- **仅重编并更新启动器 / Bootloader**：在已激活 ESP-IDF 环境中执行 `idf.py app` / `idf.py bootloader`。
+
+### 换电脑迁移清单
+只需把整个 `pocket-multiboot` 文件夹拷到 U 盘、网盘或推送到你的私有 Git 仓库：
+- **只用来批量烧录新机 / USB 传系统**：新电脑无需装 ESP-IDF，装好 Python 3 后直接双击 `批量烧录新机.bat` 即可自动补齐 `esptool`/`pyserial` 并开始烧录。
+- **还要继续移植编译新固件**：新电脑装好 ESP-IDF 5.5 后，打开本目录并让 AI 智能体读取 `AGENTS.md` 即可无缝续接。
+
+---
+
+## 五、必须执行的验证与交付格式
+
+- **不得把编译通过描述为真机验证通过**。每次完成固件开发或移植，必须核对：
+  1. 目标架构为 `esp32s3`；
+  2. 生成的 `.bin` 大小 **≤ 4 MB**；
+  3. 若涉及烧录或 USB 推送，**必须先征得用户同意**，再提示用户按住 A 键进入启动器或连接 USB。
+- 最终交付汇报格式：
+
+```text
+Build: PASS / FAIL / NOT RUN
+Binary Size: <实际大小> / 4.00 MB (ota_0)
+Device / USB Push: PASS / FAIL / NOT RUN
+Unverified: 仍需真机上电、音频、按键或网络确认的事项
+```

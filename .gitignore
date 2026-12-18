@@ -1,0 +1,14 @@
+# Ignore bulky ESP-IDF build intermediates (prebuilt/ holds the ready-to-flash .bin files)
+build/
+sdkconfig
+sdkconfig.old
+dependencies.lock
+managed_components/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+# Never commit personal backups or secrets
+Pocket-Backups/
+*.key
+*.pem
