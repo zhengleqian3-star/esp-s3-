@@ -6,7 +6,7 @@
 
 ## 一、平台与安全基线
 
-- **目标硬件**：Badge-5 LCD v2（**ESP32-S3 N16R8**，16 MB Flash DIO 40 MHz，8 MB Octal PSRAM，ST7789 240×320 屏，ES8311 音频，旋钮 + A/B 按键，1-bit SDMMC TF 卡，硬件自锁电源开关）。
+- **目标硬件**：Badge-5 LCD v2（**ESP32-S3 N16R8**，16 MB Flash DIO 40 MHz，8 MB Octal PSRAM，ST7789 240×320 屏，ES8311 音频，**QMI8658A 六轴陀螺仪/加速度计**，旋钮 + A/B 按键，1-bit SDMMC TF 卡，硬件自锁电源开关）。
 - **核心架构（SD 卡多系统，严禁破坏）**：
   - 设备已安装 **魔盒启动器（Pocket MultiBoot）**（自定义 Bootloader + **14 MB 超大单系统槽位** 16 MB 分区表）。
   - **正常开机**直接进入当前激活系统（`ota_0`，**14 MB**）；**开机时按住 A 键（GPIO 1）约 0.2 秒**进入 `launcher`（`0xe70000`，1.6 MB）全中文多系统启动器。
