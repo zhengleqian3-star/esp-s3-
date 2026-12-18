@@ -33,6 +33,7 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 2. **输入**：将原工程按键映射到 `ENC_A=38, ENC_B=40`（`±4` 脉冲一步）、`OK=39`、`A=1`、`B=48`。
 3. **音频**：若使用 ES8311，配置 `I2C0 (SDA=5, SCL=15, 0x18)`、`I2S0 (MCLK=16, BCLK=8, WS=17, DOUT=6, DIN=18)` 与功放 `GPIO 3`。
 3.5 **六轴 IMU（QMI8658A，可选体感/摇一摇/计步）**：挂在独立 **`I2C_NUM_1`**（`SCL=41, SDA=44`，7 位地址 `0x6A`，`WHO_AM_I=0x05`，`INT1=GPIO 2`），勿与音频 `I2C0 (5/15)` 混用。
+3.6 **震动马达（触觉反馈 / 游戏震动 / 闹钟提醒）**：`GPIO 4`（N-MOSFET 驱动，**高电平有效**，支持直接高低电平或 LEDC PWM 调强弱，如 20~40 ms 短促按键触感；开机与休眠前必须拉低 `GPIO 4 = 0`）。
 4. **电池电量与充电检测（强制）**：参考 [main/battery.c](../main/battery.c) 初始化 `GPIO 7`（`ADC1_CHANNEL_6`，12 dB 衰减，1:1 分压 `Vbat = Vadc × 2`）与 `GPIO 42`（低电平有效 = 充电中），在状态栏实时显示电量百分比与充电标识。
 5. **TF 卡扩展入口页面（强制）**：挂载 1-bit SDMMC（`CLK=45, CMD=47, D0=21`，开启 `SDMMC_SLOT_FLAG_INTERNAL_PULLUP`，FAT32 `/sdcard`），在固件主菜单提供 **「TF 卡 / 扩展空间」** 页面，用于后续扩展小游戏、实用工具与外部资源。所有扩展数据仅允许读写 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`，**严禁改动 `/sdcard/OS/`**。
 6. **手机式超长待机与息屏唤醒（强制，必须有明确开通/开关方式）**：
