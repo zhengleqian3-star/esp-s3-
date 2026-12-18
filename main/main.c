@@ -502,6 +502,19 @@ static void screen_favorites(void) {
     }
 }
 
+static void do_switch_os_now(const char *os_name) {
+    snprintf(s_prog_title, sizeof(s_prog_title), "正在切换系统");
+    char err_msg[96] = {0};
+    esp_err_t err = flasher_switch_os(os_name, s_active_os, on_flash_progress, err_msg, sizeof(err_msg));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(400));
+        sd_unmount();
+        esp_restart();
+    } else {
+        show_message("写入失败", err_msg, COL_RED_ALERT);
+    }
+}
+
 static void do_switch_os(const char *os_name, uint32_t size_bytes) {
     char sz[24], info[64];
     format_size(size_bytes, sz, sizeof(sz));
@@ -509,16 +522,7 @@ static void do_switch_os(const char *os_name, uint32_t size_bytes) {
     if (!confirm_dialog("确认切换到此系统？", os_name, info, false)) {
         return;
     }
-    snprintf(s_prog_title, sizeof(s_prog_title), "正在切换系统");
-    char err_msg[96] = {0};
-    esp_err_t err = flasher_switch_os(os_name, s_active_os, on_flash_progress, err_msg, sizeof(err_msg));
-    if (err == ESP_OK) {
-        vTaskDelay(pdMS_TO_TICKS(600));
-        sd_unmount();
-        esp_restart();
-    } else {
-        show_message("写入失败", err_msg, COL_RED_ALERT);
-    }
+    do_switch_os_now(os_name);
 }
 
 // Screen: + 安装新玩法 (USB waiting + backup current OS)
@@ -529,6 +533,12 @@ static void screen_install_new(void) {
             snprintf(s_prog_title, sizeof(s_prog_title), "USB 传输");
             on_flash_progress(s_usb_prog_stage, s_usb_prog_pct);
             continue;
+        }
+        char boot_target[MAX_OS_NAME];
+        if (!usb_sync_is_busy() && usb_sync_take_boot_request(boot_target, sizeof(boot_target))) {
+            reload_sd();
+            do_switch_os_now(boot_target);
+            return;
         }
         if (s_need_reload && !usb_sync_is_busy()) {
             s_need_reload = false;
@@ -554,6 +564,12 @@ static void screen_install_new(void) {
         disp_flush();
 
         while (1) {
+            char bt[MAX_OS_NAME];
+            if (!usb_sync_is_busy() && usb_sync_take_boot_request(bt, sizeof(bt))) {
+                reload_sd();
+                do_switch_os_now(bt);
+                return;
+            }
             if (s_usb_prog_dirty || (s_need_reload && !usb_sync_is_busy())) {
                 break;
             }
@@ -742,6 +758,11 @@ void app_main(void) {
             s_usb_prog_dirty = false;
             snprintf(s_prog_title, sizeof(s_prog_title), "USB 传输");
             on_flash_progress(s_usb_prog_stage, s_usb_prog_pct);
+        }
+        char boot_target[MAX_OS_NAME];
+        if (!usb_sync_is_busy() && usb_sync_take_boot_request(boot_target, sizeof(boot_target))) {
+            reload_sd();
+            do_switch_os_now(boot_target);
         }
         if (s_need_reload && !usb_sync_is_busy()) {
             s_need_reload = false;

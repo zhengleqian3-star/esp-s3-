@@ -85,7 +85,7 @@ def flash_one_machine(port: str, default_os: Path, baud: int, push_sd: bool, for
     s.close()
     print("可以松开 A 键了！正在通过 USB 写入 TF 卡...", flush=True)
 
-    push_cmd = [sys.executable, str(ROOT / "push_os_usb.py"), "--port", port]
+    push_cmd = [sys.executable, str(ROOT / "push_os_usb.py"), "--port", port, "--no-boot"]
     if format_sd:
         push_cmd.append("--format")
     push_cmd += [str(b) for b in os_bins]

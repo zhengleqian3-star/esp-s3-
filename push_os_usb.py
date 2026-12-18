@@ -179,6 +179,20 @@ def sync_folder(ser: serial.Serial, local_dir: Path, remote_prefix: str, force: 
         push_path(ser, f, rel, force=force)
 
 
+def boot_os(ser: serial.Serial, os_name: str):
+    print(f"Auto-flashing and rebooting directly into {os_name} ...", flush=True)
+    ser.reset_input_buffer()
+    ser.write(f"MB_BOOT {os_name}\n".encode("utf-8"))
+    ser.flush()
+    line = read_line(ser, timeout=5.0)
+    if line == "BOOTING":
+        print(f"OK: Device is switching to {os_name} and rebooting into it now!", flush=True)
+    elif line.startswith("ERR"):
+        print(f"Warning: Auto-boot rejected by device: {line}", flush=True)
+    else:
+        print("Note: Device did not confirm MB_BOOT (older launcher or already rebooting).", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--port", default=None, help="COM port (auto-detects ESP32-S3 if omitted)")
@@ -186,6 +200,8 @@ def main():
     p.add_argument("--sync-games", action="store_true", help="Incrementally sync sd_card_ready/GAMES & APPS")
     p.add_argument("--sync-all", action="store_true", help="Incrementally sync sd_card_ready/OS, GAMES & APPS")
     p.add_argument("--force", action="store_true", help="Overwrite even if file size matches on TF card")
+    p.add_argument("--no-boot", action="store_true", help="Do not auto-switch and reboot into pushed OS")
+    p.add_argument("--boot", default=None, help="Explicit OS filename to switch & reboot into")
     p.add_argument("files", nargs="*", type=Path)
     args = p.parse_args()
 
@@ -193,6 +209,7 @@ def main():
     if not port:
         sys.exit("No ESP32-S3 COM port found! Connect USB or pass --port COMx.")
 
+    last_pushed_os = None
     ser = serial.Serial(port, 115200, timeout=0.2)
     try:
         if not ping(ser):
@@ -204,16 +221,26 @@ def main():
             if not f.exists():
                 sys.exit(f"File not found: {f}")
             push_file(ser, f)
+            if f.suffix.lower() == ".bin":
+                last_pushed_os = f.name
         if args.sync_all:
             os_dir = ROOT / "sd_card_ready" / "OS"
             if os_dir.exists():
                 for f in sorted(os_dir.glob("*.bin")):
-                    push_path(ser, f, f"OS/{f.name}", force=args.force)
+                    rel = f"OS/{f.name}"
+                    old_sz = stat_remote(ser, rel) if not args.force else -1
+                    push_path(ser, f, rel, force=args.force)
+                    if old_sz != f.stat().st_size:
+                        last_pushed_os = f.name
             sync_folder(ser, ROOT / "sd_card_ready" / "GAMES", "GAMES", force=args.force)
             sync_folder(ser, ROOT / "sd_card_ready" / "APPS", "APPS", force=args.force)
         elif args.sync_games:
             sync_folder(ser, ROOT / "sd_card_ready" / "GAMES", "GAMES", force=args.force)
             sync_folder(ser, ROOT / "sd_card_ready" / "APPS", "APPS", force=args.force)
+
+        target_boot = args.boot or (None if args.no_boot else last_pushed_os)
+        if target_boot:
+            boot_os(ser, target_boot)
     finally:
         ser.close()
 

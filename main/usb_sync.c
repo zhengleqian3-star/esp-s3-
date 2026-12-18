@@ -15,6 +15,8 @@
 static flash_progress_cb_t s_prog_cb = NULL;
 static usb_reload_cb_t s_reload_cb = NULL;
 static volatile bool s_busy = false;
+static volatile bool s_boot_req_pending = false;
+static char s_boot_req_name[MAX_OS_NAME] = {0};
 
 static void usb_write_str(const char *s) {
     size_t len = strlen(s);
@@ -272,6 +274,23 @@ static void usb_sync_task(void *arg) {
             } else {
                 usb_write_str("ERR ARGS\n");
             }
+        } else if (strncmp(line, "MB_BOOT ", 8) == 0) {
+            const char *fname = line + 8;
+            if (!fname[0] || strstr(fname, "..") || strchr(fname, '/') || strchr(fname, '\\')) {
+                usb_write_str("ERR BAD_NAME\n");
+            } else {
+                if (!sd_is_mounted()) sd_mount();
+                char full[256];
+                snprintf(full, sizeof(full), "%s/%.95s", OS_DIR_PATH, fname);
+                struct stat st;
+                if (stat(full, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 4096) {
+                    snprintf(s_boot_req_name, sizeof(s_boot_req_name), "%.95s", fname);
+                    s_boot_req_pending = true;
+                    usb_write_str("BOOTING\n");
+                } else {
+                    usb_write_str("ERR NOT_FOUND\n");
+                }
+            }
         }
     }
 }
@@ -291,4 +310,13 @@ void usb_sync_init(flash_progress_cb_t prog_cb, usb_reload_cb_t reload_cb) {
 
 bool usb_sync_is_busy(void) {
     return s_busy;
+}
+
+bool usb_sync_take_boot_request(char *out_name, size_t max_len) {
+    if (!s_boot_req_pending) return false;
+    s_boot_req_pending = false;
+    if (out_name && max_len > 0) {
+        snprintf(out_name, max_len, "%s", s_boot_req_name);
+    }
+    return true;
 }
