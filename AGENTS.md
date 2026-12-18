@@ -65,6 +65,9 @@
 5. **统一双二维码 Wi-Fi 配网规范（凡涉及联网固件必用）**：
    - 任何需要 Wi-Fi 配网的新固件，统一复用仓库内置的双二维码配网组件 [reference/WiFi-Portal-Kit](reference/WiFi-Portal-Kit/接入说明.md)（`components/wifi_portal`，自带 240×320 RGB565 二维码绘制与 `192.168.4.1` 强制门户，手机先扫码连热点、再扫码输入家庭 Wi-Fi 密码）。
    - 配网凭据统一保存在默认 NVS `wifi_portal/station_v1`，通过 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)` 接入（任务栈 ≥ 6 KiB，开机自动优先重连，失败自动弹配网二维码，并支持在设置页传 `force_setup=true` 触发重新配网）。
+6. **大型游戏 / 大资源分离规范（支持 50 MB ~ 数 GB 游戏）**：
+   - **代码与资源彻底分离**：游戏引擎/逻辑编译为 `.bin`（≤ 14 MB，建议 ≤ 4 MB 以便秒切系统）；**禁止**把大图片、动画、BGM、配音、全量字库编进 Flash。所有大资源统一放 TF 卡 `/sdcard/GAMES/<game_id>/`（含 `manifest.json`、`sprites/`、`maps/`、`audio/`、`fonts/`、`saves/`），严禁触碰 `/sdcard/OS/`。
+   - **8 MB PSRAM 按场景流式加载**：严禁一次性加载全部资源；按关卡/场景用 `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` 加载（安全占用 ≤ 6.5 MB），切关先释放上一关内存；长音频/BGM 从 TF 卡环形缓冲流式播放；大量小图打成 `.pak` 单包减少 `fopen` 卡顿；缺资源包时给出中文提示不得崩溃。
 
 ---
 

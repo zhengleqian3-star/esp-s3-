@@ -65,3 +65,30 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 ## 5. 新机批量出货
 只要把最终定版的所有系统 `.bin`（如 `01_PocketOS.bin`、`02_AIPassport.bin`、`03_xxx.bin`）统一放进 `sd_card_ready/OS/`，双击 [批量烧录新机.bat](../批量烧录新机.bat) 即可连续批量烧录任意多台新机。
+
+---
+
+## 6. 大型游戏 / 大资源分离规范（50 MB ~ 数 GB）
+
+芯片内置 Flash 物理上限为 16 MB（`ota_0 = 14 MB`），开发 50 MB 以上大型游戏（RPG、音游、剧情文字冒险、语音互动游戏等）必须遵循 **“轻引擎 `.bin` + TF 卡大资源包”** 架构：
+
+1. **目录约定（严禁改动 `/sdcard/OS/`）**：
+   ```text
+   /sdcard/GAMES/<game_id>/
+     ├── manifest.json   # 游戏名称、版本、资源完整性校验
+     ├── sprites/        # 贴图/动画（推荐 RGB565 或 RLE/QOI；大量小图打成 .pak 单包）
+     ├── maps/           # 关卡/地图/剧情脚本
+     ├── audio/          # BGM/配音/音效（流式 PCM/WAV/ADPCM/MP3）
+     ├── fonts/          # 外置大字库
+     └── saves/          # 游戏存档
+   ```
+2. **8 MB PSRAM 内存预算（安全上限 ≤ 6.5 MB）**：
+   - 帧缓冲（240×320 RGB565 ≈ 150 KB，双缓冲 300 KB）放 PSRAM，刷屏仍走内部 RAM DMA 条带中转；
+   - 当前关卡/场景贴图与精灵缓存放 PSRAM（`MALLOC_CAP_SPIRAM`，≤ 4 MB），**切换场景前必须先 `free()` 上一场景资源**；
+   - 音频 BGM/语音用 `16~32 KB` 环形缓冲从 TF 卡**边读边播**，严禁把整首音频或整个 50 MB 资源一次性读入内存。
+3. **TF 卡读写与防卡顿（1-bit SDMMC 20 MHz）**：
+   - 顺序大块读取（`16~32 KB/次`），避免在主渲染帧里频繁 `fopen/fclose`；
+   - 启动时校验 `/sdcard/GAMES/<game_id>/manifest.json`，若未插卡或缺少资源包，必须展示清晰中文引导页，严禁黑屏或死机。
+4. **交付物结构**：
+   - 固件引擎：`sd_card_ready/OS/xx_<GameName>.bin`（建议 ≤ 4 MB，切换系统仅需数秒）；
+   - 游戏资源包：`sd_card_ready/GAMES/<game_id>/`（超大资源直接拷入 TF 卡根目录 `/GAMES/`）。
