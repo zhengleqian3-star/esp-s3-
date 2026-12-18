@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/usb_serial_jtag.h"
@@ -60,25 +61,53 @@ static int usb_read_line(char *buf, size_t max_len) {
     return (int)pos;
 }
 
-static void handle_put(const char *name, uint32_t total_size) {
+static bool is_valid_rel_path(const char *rel) {
+    if (!rel || !rel[0] || rel[0] == '/' || strstr(rel, "..") || strchr(rel, '\\')) {
+        return false;
+    }
+    return (strncmp(rel, "OS/", 3) == 0 ||
+            strncmp(rel, "GAMES/", 6) == 0 ||
+            strncmp(rel, "APPS/", 5) == 0);
+}
+
+static void mkdir_parents(const char *full_path) {
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%.255s", full_path);
+    for (char *p = tmp + strlen(SD_MOUNT_POINT) + 1; *p; p++) {
+        if (*p == '/') {
+            *p = '\0';
+            mkdir(tmp, 0775);
+            *p = '/';
+        }
+    }
+}
+
+static void handle_stat(const char *rel_path) {
     if (!sd_is_mounted()) {
         if (sd_mount() != ESP_OK) {
             usb_write_str("ERR NO_SD\n");
             return;
         }
     }
-    if (!name || !name[0] || strstr(name, "..") || strchr(name, '/') || strchr(name, '\\')) {
-        usb_write_str("ERR BAD_NAME\n");
+    if (!is_valid_rel_path(rel_path)) {
+        usb_write_str("ERR BAD_PATH\n");
         return;
     }
-    if (total_size < 4096 || total_size > 14 * 1024 * 1024) {
-        usb_write_str("ERR BAD_SIZE\n");
-        return;
+    char full_path[256];
+    snprintf(full_path, sizeof(full_path), "%s/%.230s", SD_MOUNT_POINT, rel_path);
+    struct stat st;
+    if (stat(full_path, &st) == 0 && S_ISREG(st.st_mode)) {
+        char resp[48];
+        snprintf(resp, sizeof(resp), "EXISTS %lu\n", (unsigned long)st.st_size);
+        usb_write_str(resp);
+    } else {
+        usb_write_str("MISSING\n");
     }
+}
 
-    char path[256];
-    snprintf(path, sizeof(path), "%s/%.95s", OS_DIR_PATH, name);
-    FILE *f = fopen(path, "wb");
+static void handle_put_common(const char *full_path, const char *os_hist_name, uint32_t total_size) {
+    mkdir_parents(full_path);
+    FILE *f = fopen(full_path, "wb");
     if (!f) {
         usb_write_str("ERR OPEN_FAIL\n");
         return;
@@ -131,7 +160,7 @@ static void handle_put(const char *name, uint32_t total_size) {
         received += clen;
         usb_write_str("ACK\n");
 
-        int pct = (int)((received * 100ULL) / total_size);
+        int pct = (total_size > 0) ? (int)((received * 100ULL) / total_size) : 100;
         if (pct != last_pct && s_prog_cb) {
             last_pct = pct;
             s_prog_cb("正在通过 USB 接收固件...", pct);
@@ -142,11 +171,13 @@ static void handle_put(const char *name, uint32_t total_size) {
     fclose(f);
 
     if (ok) {
-        sd_history_record(name, "USB");
+        if (os_hist_name && os_hist_name[0]) {
+            sd_history_record(os_hist_name, "USB");
+        }
         if (s_prog_cb) s_prog_cb("USB 传输完成", 100);
         usb_write_str("DONE\n");
     } else {
-        remove(path);
+        remove(full_path);
         usb_write_str("ERR ABORT\n");
     }
 
@@ -154,9 +185,52 @@ static void handle_put(const char *name, uint32_t total_size) {
     if (s_reload_cb) s_reload_cb();
 }
 
+static void handle_put(const char *name, uint32_t total_size) {
+    if (!sd_is_mounted()) {
+        if (sd_mount() != ESP_OK) {
+            usb_write_str("ERR NO_SD\n");
+            return;
+        }
+    }
+    if (!name || !name[0] || strstr(name, "..") || strchr(name, '/') || strchr(name, '\\')) {
+        usb_write_str("ERR BAD_NAME\n");
+        return;
+    }
+    if (total_size < 4096 || total_size > 14 * 1024 * 1024) {
+        usb_write_str("ERR BAD_SIZE\n");
+        return;
+    }
+
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%.95s", OS_DIR_PATH, name);
+    handle_put_common(path, name, total_size);
+}
+
+static void handle_put_path(const char *rel_path, uint32_t total_size) {
+    if (!sd_is_mounted()) {
+        if (sd_mount() != ESP_OK) {
+            usb_write_str("ERR NO_SD\n");
+            return;
+        }
+    }
+    if (!is_valid_rel_path(rel_path)) {
+        usb_write_str("ERR BAD_PATH\n");
+        return;
+    }
+    if (total_size > 512UL * 1024UL * 1024UL) {
+        usb_write_str("ERR BAD_SIZE\n");
+        return;
+    }
+
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%.230s", SD_MOUNT_POINT, rel_path);
+    const char *hist = (strncmp(rel_path, "OS/", 3) == 0 && !strchr(rel_path + 3, '/')) ? (rel_path + 3) : NULL;
+    handle_put_common(path, hist, total_size);
+}
+
 static void usb_sync_task(void *arg) {
     (void)arg;
-    char line[192];
+    char line[256];
     while (1) {
         int len = usb_read_line(line, sizeof(line));
         if (len <= 0) continue;
@@ -174,6 +248,16 @@ static void usb_sync_task(void *arg) {
                 usb_write_str("ERR FORMAT_FAIL\n");
             }
             if (s_reload_cb) s_reload_cb();
+        } else if (strncmp(line, "MB_STAT ", 8) == 0) {
+            handle_stat(line + 8);
+        } else if (strncmp(line, "MB_PUT_PATH ", 12) == 0) {
+            char rel[200] = {0};
+            unsigned long fsize = 0;
+            if (sscanf(line + 12, "%199s %lu", rel, &fsize) == 2) {
+                handle_put_path(rel, (uint32_t)fsize);
+            } else {
+                usb_write_str("ERR ARGS\n");
+            }
         } else if (strncmp(line, "MB_PUT ", 7) == 0) {
             char fname[128] = {0};
             unsigned long fsize = 0;

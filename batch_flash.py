@@ -89,8 +89,10 @@ def flash_one_machine(port: str, default_os: Path, baud: int, push_sd: bool, for
     if format_sd:
         push_cmd.append("--format")
     push_cmd += [str(b) for b in os_bins]
+    if (ROOT / "sd_card_ready" / "GAMES").exists() or (ROOT / "sd_card_ready" / "APPS").exists():
+        push_cmd.append("--sync-games")
     subprocess.check_call(push_cmd)
-    print("OK! 机内 TF 卡已全部写入完成！", flush=True)
+    print("OK! 机内 TF 卡（系统与资源包）已全部写入完成！", flush=True)
 
 
 def main():

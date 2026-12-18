@@ -95,8 +95,10 @@
 
 常用操作（位于本仓库根目录）：
 - **新机批量烧录（无需装 ESP-IDF，有 Python 即可）**：双击 `批量烧录新机.bat`（自动找 Python、自动装依赖、自动识别 ESP32-S3 串口）。
-- **免拔卡推送新系统到 TF 卡 `/OS/`**：
+- **免拔卡全自动推送系统与游戏资源包到 TF 卡（增量跳过已同步文件）**：
   ```powershell
+  python push_os_usb.py --sync-all
+  # 或单独推送单个固件：
   python push_os_usb.py --port <COM口> <新系统.bin>
   ```
 - **仅重编并更新启动器 / Bootloader**：在已激活 ESP-IDF 环境中执行 `idf.py app` / `idf.py bootloader`。

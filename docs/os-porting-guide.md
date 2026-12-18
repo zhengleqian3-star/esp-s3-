@@ -89,6 +89,7 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 3. **TF 卡读写与防卡顿（1-bit SDMMC 20 MHz）**：
    - 顺序大块读取（`16~32 KB/次`），避免在主渲染帧里频繁 `fopen/fclose`；
    - 启动时校验 `/sdcard/GAMES/<game_id>/manifest.json`，若未插卡或缺少资源包，必须展示清晰中文引导页，严禁黑屏或死机。
-4. **交付物结构**：
+4. **全自动交付与免拔卡同步**：
    - 固件引擎：`sd_card_ready/OS/xx_<GameName>.bin`（建议 ≤ 4 MB，切换系统仅需数秒）；
-   - 游戏资源包：`sd_card_ready/GAMES/<game_id>/`（超大资源直接拷入 TF 卡根目录 `/GAMES/`）。
+   - 游戏资源包：`sd_card_ready/GAMES/<game_id>/`（路径不含空格）；
+   - **一键全自动同步**：进入魔盒启动器后，直接运行 `python push_os_usb.py --sync-all`（自动识别串口，自动递归创建 TF 卡子目录并增量同步 `OS/`、`GAMES/`、`APPS/`，已存在且大小一致的文件自动秒跳过；批量烧录新机也会自动同步）。
