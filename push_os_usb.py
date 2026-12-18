@@ -22,6 +22,21 @@ MULTIBOOT_FLAG_ADDR = "0x00e6f000"
 MULTIBOOT_FLAG_MAGIC = b"MBOO"
 
 
+def find_esptool_python() -> str:
+    """Return a python executable that has esptool installed."""
+    try:
+        r = subprocess.run([sys.executable, "-c", "import esptool"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if r.returncode == 0:
+            return sys.executable
+    except OSError:
+        pass
+    home = Path.home()
+    for p in sorted((home / ".espressif" / "python_env").glob("*/Scripts/python.exe"), reverse=True):
+        if p.exists():
+            return str(p)
+    return sys.executable
+
+
 def auto_enter_launcher(port: str) -> bool:
     """Hands-free: write one-shot 'MBOO' flag at 0x00e6f000 via esptool and hard-reset into launcher."""
     print(f"Device on {port} is not in launcher yet -> auto-entering TOY OS Launcher (hands-free)...", flush=True)
@@ -30,8 +45,9 @@ def auto_enter_launcher(port: str) -> bool:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as tf:
             tf.write(MULTIBOOT_FLAG_MAGIC)
             tmp_path = tf.name
+        esptool_py = find_esptool_python()
         cmd = [
-            sys.executable, "-m", "esptool",
+            esptool_py, "-m", "esptool",
             "--chip", "esp32s3",
             "-p", port,
             "-b", "460800",
