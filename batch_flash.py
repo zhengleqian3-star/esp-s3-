@@ -73,17 +73,7 @@ def flash_one_machine(port: str, default_os: Path, baud: int, push_sd: bool, for
     print("\n[2/2] 准备通过 USB 向机内 TF 卡写入多套系统：")
     for b in os_bins:
         print(f"  - {b.name} ({b.stat().st_size / (1024*1024):.2f} MB)")
-    input("请【按住设备 A 键】不放，然后按回车键继续...")
-
-    # Trigger RTS reset while user holds A -> enters Pocket MultiBoot
-    s = serial.Serial(port, 115200, timeout=0.2)
-    s.setDTR(False)
-    s.setRTS(True)
-    time.sleep(0.1)
-    s.setRTS(False)
-    time.sleep(2.2)
-    s.close()
-    print("可以松开 A 键了！正在通过 USB 写入 TF 卡...", flush=True)
+    print("正在自动拉起魔盒启动器并写入 TF 卡（全程无需按键）...", flush=True)
 
     push_cmd = [sys.executable, str(ROOT / "push_os_usb.py"), "--port", port, "--no-boot"]
     if format_sd:

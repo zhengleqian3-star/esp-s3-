@@ -14,6 +14,10 @@
 #include "bootloader_init.h"
 #include "bootloader_utility.h"
 #include "bootloader_common.h"
+#include "bootloader_flash_priv.h"
+
+#define MULTIBOOT_FLAG_ADDR   0x00E6F000U
+#define MULTIBOOT_FLAG_MAGIC  0x4F4F424DU /* "MBOO" little-endian */
 
 static const char *TAG = "boot";
 
@@ -25,6 +29,18 @@ static void setup_btn_input(uint32_t pin)
     esp_rom_gpio_pad_select_gpio(pin);
     gpio_ll_input_enable(&GPIO, pin);
     esp_rom_gpio_pad_pullup_only(pin);
+}
+
+static bool check_usb_magic_flag(void)
+{
+    uint32_t val = 0;
+    if (bootloader_flash_read(MULTIBOOT_FLAG_ADDR, &val, sizeof(val), false) == ESP_OK &&
+        val == MULTIBOOT_FLAG_MAGIC) {
+        bootloader_flash_erase_sector(MULTIBOOT_FLAG_ADDR / 4096U);
+        esp_rom_printf("MULTIBOOT_USB_MAGIC_TRIGGERED!\n");
+        return true;
+    }
+    return false;
 }
 
 static bool check_multiboot_trigger(void)
@@ -100,8 +116,8 @@ static int selected_boot_partition(const bootloader_state_t *bs)
         return boot_index;
     }
     if (esp_rom_get_reset_reason(0) != RESET_REASON_CORE_DEEP_SLEEP) {
-        if (bs->test.offset != 0 && check_multiboot_trigger()) {
-            ESP_LOGW(TAG, "MultiBoot trigger held -> booting launcher!");
+        if (bs->test.offset != 0 && (check_usb_magic_flag() || check_multiboot_trigger())) {
+            ESP_LOGW(TAG, "MultiBoot trigger -> booting launcher!");
             return TEST_APP_INDEX;
         }
     }

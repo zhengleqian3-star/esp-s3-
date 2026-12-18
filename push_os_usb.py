@@ -6,8 +6,11 @@ Usage:
     python push_os_usb.py --sync-games         # Sync sd_card_ready/GAMES & sd_card_ready/APPS incrementally!
 """
 import argparse
+import os
 import struct
+import subprocess
 import sys
+import tempfile
 import time
 import zlib
 from pathlib import Path
@@ -15,6 +18,41 @@ import serial
 import serial.tools.list_ports
 
 ROOT = Path(__file__).resolve().parent
+MULTIBOOT_FLAG_ADDR = "0x00e6f000"
+MULTIBOOT_FLAG_MAGIC = b"MBOO"
+
+
+def auto_enter_launcher(port: str) -> bool:
+    """Hands-free: write one-shot 'MBOO' flag at 0x00e6f000 via esptool and hard-reset into launcher."""
+    print(f"Device on {port} is not in launcher yet -> auto-entering TOY OS Launcher (hands-free)...", flush=True)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".bin") as tf:
+            tf.write(MULTIBOOT_FLAG_MAGIC)
+            tmp_path = tf.name
+        cmd = [
+            sys.executable, "-m", "esptool",
+            "--chip", "esp32s3",
+            "-p", port,
+            "-b", "460800",
+            "--before", "default_reset",
+            "--after", "hard_reset",
+            "write_flash",
+            MULTIBOOT_FLAG_ADDR, tmp_path,
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if res.returncode != 0:
+            print(f"Auto-enter esptool failed:\n{res.stdout}", flush=True)
+            return False
+        print("Rebooting into TOY OS Launcher...", flush=True)
+        time.sleep(2.4)
+        return True
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
 
 def find_esp32s3_port() -> str:
@@ -211,9 +249,33 @@ def main():
 
     last_pushed_os = None
     ser = serial.Serial(port, 115200, timeout=0.2)
+    in_launcher = False
     try:
-        if not ping(ser):
-            sys.exit(f"Device on {port} is not in TOY OS Launcher! Hold Button A while powering on first.")
+        in_launcher = ping(ser)
+    finally:
+        if not in_launcher:
+            ser.close()
+
+    if not in_launcher:
+        if not auto_enter_launcher(port):
+            sys.exit(f"Could not auto-enter launcher on {port}. Hold Button A while powering on and retry.")
+        # Re-open serial port (USB Serial/JTAG re-enumerates briefly after hard reset)
+        ser = None
+        for _ in range(15):
+            try:
+                ser = serial.Serial(port, 115200, timeout=0.2)
+                if ping(ser):
+                    in_launcher = True
+                    break
+                ser.close()
+                ser = None
+            except serial.SerialException:
+                pass
+            time.sleep(0.4)
+        if not in_launcher or ser is None:
+            sys.exit(f"Device on {port} did not respond after auto-reboot. Check bootloader update or hold Button A.")
+
+    try:
         print(f"Connected to TOY OS Launcher on {port}!", flush=True)
         if args.format:
             format_sd(ser)

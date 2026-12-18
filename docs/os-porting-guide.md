@@ -52,12 +52,13 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
 ---
 
-## 4. 免拔卡 USB 推送到单台设备
+## 4. 免拔卡全自动 USB 推送（全程无需按键）
 1. 将生成的 `.bin` 复制并重命名（如 `03_NewOS.bin`）放入 `sd_card_ready/OS/`；
-2. 提示用户**按住 A 键**并重启设备进入「口袋多系统启动器」；
-3. 运行：
+2. 保持 USB 线连接，直接运行（**无需手动按 A 键**，`push_os_usb.py` 会自动写单次标记重启进魔盒启动器 → 推入 TF 卡 → 自动刷入 `ota_0` 并重启直进新系统）：
    ```powershell
-   C:\Users\STG-DEV022\.espressif\python_env\idf5.5_py3.12_env\Scripts\python.exe push_os_usb.py --port COM12 sd_card_ready\OS\03_NewOS.bin
+   python push_os_usb.py sd_card_ready\OS\03_NewOS.bin
+   # 或全自动同步全部 OS/ + GAMES/ + APPS/：
+   python push_os_usb.py --sync-all
    ```
    *(若卡尚未格式化，可追加 `--format` 参数。)*
 
