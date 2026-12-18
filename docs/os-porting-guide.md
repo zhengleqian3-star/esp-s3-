@@ -32,14 +32,21 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 1. **显示**：`SPI2_HOST`（`MOSI=9, SCLK=10, CS=11, DC=12, RST=46, BL=14`）+ 11 组厂商寄存器 + 内部 RAM DMA 缓冲中转。
 2. **输入**：将原工程按键映射到 `ENC_A=38, ENC_B=40`（`±4` 脉冲一步）、`OK=39`、`A=1`、`B=48`。
 3. **音频**：若使用 ES8311，配置 `I2C0 (SDA=5, SCL=15, 0x18)`、`I2S0 (MCLK=16, BCLK=8, WS=17, DOUT=6, DIN=18)` 与功放 `GPIO 3`。
-4. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
+4. **电池电量与充电检测（强制）**：参考 [main/battery.c](../main/battery.c) 初始化 `GPIO 7`（`ADC1_CHANNEL_6`，12 dB 衰减，1:1 分压 `Vbat = Vadc × 2`）与 `GPIO 42`（低电平有效 = 充电中），在状态栏实时显示电量百分比与充电标识。
+5. **TF 卡扩展入口页面（强制）**：挂载 1-bit SDMMC（`CLK=45, CMD=47, D0=21`，开启 `SDMMC_SLOT_FLAG_INTERNAL_PULLUP`，FAT32 `/sdcard`），在固件主菜单提供 **「TF 卡 / 扩展空间」** 页面，用于后续扩展小游戏、实用工具与外部资源。所有扩展数据仅允许读写 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`，**严禁改动 `/sdcard/OS/`**。
+6. **手机式超长待机与息屏唤醒（强制）**：
+   - 无操作 `20~30s` 自动降背光（`GPIO 14` LEDC 15%）；
+   - 无操作 `45~60s`（或快捷息屏）关背光、发 ST7789 `0x28 (DISPOFF)` + `0x10 (SLPIN)`、拉低 `GPIO 3`（功放）、进 `esp_light_sleep_start()`，支持 `GPIO 1 / 39 / 48` 按键秒唤醒恢复原页面；
+   - 息屏 `10~15 min` 且未充电（`GPIO 42 == 1`）时保存状态并进 `esp_deep_sleep_start()`，使用 **RTC 引脚 `GPIO 1`（A 键）低电平 `EXT0/EXT1` 唤醒**（`GPIO 39/48` 非 RTC 引脚，仅用于 Light Sleep）。
+7. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
 
 ---
 
-## 3. 编译与体积验收
+## 3. 编译、烧入后直进新固件与体积验收
 只编译 app 镜像（`idf.py app`），检查生成的 `build/<app>.bin`：
 - 芯片头必须为 `ESP32-S3`；
-- 文件大小必须 **≤ 4,194,304 字节（4 MB）**。
+- 文件大小必须 **≤ 4,194,304 字节（4 MB）**；
+- **直进新固件规范**：无论是通过启动器选择切换，还是烧入/安装新固件，完成后必须自动设置启动分区为 `ota_0` 并执行 `esp_restart()`，确保机器重启后**直接进入新固件主页面**，不得停留在启动器或等待人工复位。
 
 ---
 
