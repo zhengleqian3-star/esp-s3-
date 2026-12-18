@@ -97,7 +97,7 @@ esp_err_t flasher_switch_os(const char *os_filename,
         return ESP_ERR_NOT_FOUND;
     }
     if ((uint32_t)st.st_size > ota0->size) {
-        snprintf(err_msg, err_msg_len, "固件超过 4MB 上限");
+        snprintf(err_msg, err_msg_len, "固件超过 14MB 上限");
         return ESP_ERR_INVALID_SIZE;
     }
 

@@ -85,18 +85,14 @@
 
 ---
 
-## 三、16 MB 多系统分区表契约（`partitions.csv`）
+## 三、16 MB 大容量多系统分区表契约（`partitions.csv`）
 
-完全兼容原版 Pocket OS 的所有数据区，同时提供 4 MB 主系统槽与 1.6 MB 独立启动器槽：
+已释放原版 Pocket OS 闲置槽位，提供 **14 MB 超大主系统槽** 与 **1.6 MB 独立启动器槽**（保持 `nvs/otadata/phy_init/ota_0/launcher` 原偏移不变，完全兼容所有烧录脚本）：
 
 | 分区名 | 类型/子类型 | 偏移 | 大小 | 用途 |
 | --- | --- | --- | --- | --- |
 | `nvs` | `data/nvs` | `0x00009000` | `24 KB` | 当前激活系统配置（切换系统时自动按系统名备份/恢复到 `SD:/OS/.nvs/`） |
 | `otadata` | `data/ota` | `0x0000f000` | `8 KB` | OTA 启动槽选择（始终指向 `ota_0`） |
 | `phy_init` | `data/phy` | `0x00011000` | `4 KB` | RF 校准数据 |
-| `ota_0` | `app/ota_0` | `0x00020000` | **4 MB** | **当前运行系统槽**（可容纳任意 ≤ 4 MB 的 ESP32-S3 固件） |
-| `ota_1` | `app/ota_1` | `0x00420000` | `2 MB` | 保留备用槽 |
-| `journal` | `data/nvs` | `0x00620000` | `64 KB` | Pocket OS 原生日志（原位保留） |
-| `saves` | `data/nvs` | `0x00630000` | `256 KB` | Pocket OS 原生存档（原位保留） |
-| `package0~3` | `data/0x40~43` | `0x00670000` | `4 × 2 MB` | Pocket OS 内置作品槽（原位保留） |
-| `launcher` | `app/test` | `0x00e70000` | `1.6 MB` | **Pocket MultiBoot 全中文多系统启动器** |
+| `ota_0` | `app/ota_0` | `0x00020000` | **14 MB** | **当前运行系统槽**（可容纳任意 **≤ 14 MB** 的 ESP32-S3 固件） |
+| `launcher` | `app/test` | `0x00e70000` | `1.6 MB` | **魔盒启动器（TOY OS）全中文多系统启动器** |

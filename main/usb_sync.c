@@ -71,7 +71,7 @@ static void handle_put(const char *name, uint32_t total_size) {
         usb_write_str("ERR BAD_NAME\n");
         return;
     }
-    if (total_size < 4096 || total_size > 8 * 1024 * 1024) {
+    if (total_size < 4096 || total_size > 14 * 1024 * 1024) {
         usb_write_str("ERR BAD_SIZE\n");
         return;
     }

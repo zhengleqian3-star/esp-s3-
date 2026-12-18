@@ -1,16 +1,10 @@
-# Pocket OS Badge-5 LCD v2 compatible 16MB partition table
-# All Pocket OS partitions (nvs..package3) keep their EXACT original offsets & sizes.
-# Only the unused 'reserved' slot (0x00e70000, 1600 KiB) becomes 'launcher' (app, test).
+# Badge-5 LCD v2 (ESP32-S3 16MB Flash) High-Capacity MultiBoot Partition Table
+# Maximizes ota_0 to 14 MB (0x00E00000) for large standalone OS images from TF card /OS/.
+# Keeps nvs (0x9000), otadata (0xf000), phy_init (0x11000), ota_0 (0x20000), launcher (0xe70000)
+# at their exact offsets for 100% compatibility with all flash/batch scripts.
 # Name,   Type, SubType, Offset,     Size,     Flags
 nvs,      data, nvs,     0x00009000, 0x00006000,
 otadata,  data, ota,     0x0000f000, 0x00002000,
 phy_init, data, phy,     0x00011000, 0x00001000,
-ota_0,    app,  ota_0,   0x00020000, 0x00400000,
-ota_1,    app,  ota_1,   0x00420000, 0x00200000,
-journal,  data, nvs,     0x00620000, 0x00010000,
-saves,    data, nvs,     0x00630000, 0x00040000,
-package0, data, 0x40,    0x00670000, 0x00200000,
-package1, data, 0x41,    0x00870000, 0x00200000,
-package2, data, 0x42,    0x00a70000, 0x00200000,
-package3, data, 0x43,    0x00c70000, 0x00200000,
+ota_0,    app,  ota_0,   0x00020000, 0x00e00000,
 launcher, app,  test,    0x00e70000, 0x00190000,

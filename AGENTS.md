@@ -8,11 +8,11 @@
 
 - **目标硬件**：Badge-5 LCD v2（**ESP32-S3 N16R8**，16 MB Flash DIO 40 MHz，8 MB Octal PSRAM，ST7789 240×320 屏，ES8311 音频，旋钮 + A/B 按键，1-bit SDMMC TF 卡，硬件自锁电源开关）。
 - **核心架构（SD 卡多系统，严禁破坏）**：
-  - 设备已安装 **Pocket MultiBoot**（自定义 Bootloader + 兼容原版 Pocket OS 的 16 MB 分区表）。
-  - **正常开机**直接进入当前激活系统（`ota_0`，4 MB）；**开机时按住 A 键（GPIO 1）约 0.2 秒**进入 `launcher`（`0xe70000`，1.6 MB）全中文多系统启动器。
+  - 设备已安装 **魔盒启动器（Pocket MultiBoot）**（自定义 Bootloader + **14 MB 超大单系统槽位** 16 MB 分区表）。
+  - **正常开机**直接进入当前激活系统（`ota_0`，**14 MB**）；**开机时按住 A 键（GPIO 1）约 0.2 秒**进入 `launcher`（`0xe70000`，1.6 MB）全中文多系统启动器。
   - 所有新移植或新开发的系统，默认作为独立 `.bin` 镜像**通过 USB 免拔卡推送至 TF 卡 `/OS/` 目录**，**禁止**擅自整片擦除或覆盖 `0x0`（Bootloader）、`0x8000`（分区表）和 `0xe70000`（启动器），除非用户明确要求更新启动器或批量烧录新机。
 - **单系统镜像体积硬约束**：
-  - 放进 TF 卡 `/OS/` 的任何系统 `.bin` 必须针对 **`esp32s3`** 编译，且体积 **≤ 4 MB（`0x400000` 字节）**（启动器刷入前会自动校验 `magic=0xE9` 与 `chip_id=ESP32-S3`，拒绝非 S3 镜像）。
+  - 放进 TF 卡 `/OS/` 的任何系统 `.bin` 必须针对 **`esp32s3`** 编译，且体积 **≤ 14 MB（`0x00E00000` 字节）**（启动器刷入前会自动校验 `magic=0xE9` 与 `chip_id=ESP32-S3`，拒绝非 S3 镜像）。
 - **硬件事实优先级**：
   1. [docs/hardware-spec.md](docs/hardware-spec.md)（实测验证的权威硬件规格）
   2. [main/board_pins.h](main/board_pins.h)（启动器引脚定义）
@@ -109,13 +109,13 @@
 
 - **不得把编译通过描述为真机验证通过**。每次完成固件开发或移植，必须核对：
   1. 目标架构为 `esp32s3`；
-  2. 生成的 `.bin` 大小 **≤ 4 MB**；
+  2. 生成的 `.bin` 大小 **≤ 14 MB**；
   3. 若涉及烧录或 USB 推送，**必须先征得用户同意**，再提示用户按住 A 键进入启动器或连接 USB。
 - 最终交付汇报格式：
 
 ```text
 Build: PASS / FAIL / NOT RUN
-Binary Size: <实际大小> / 4.00 MB (ota_0)
+Binary Size: <实际大小> / 14.00 MB (ota_0)
 Device / USB Push: PASS / FAIL / NOT RUN
 Unverified: 仍需真机上电、音频、按键或网络确认的事项
 ```
