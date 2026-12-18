@@ -191,6 +191,38 @@ static const char *strip_num_prefix(const char *name) {
     return name;
 }
 
+static void favorites_rewrite_after_change(const char *deleted_name,
+                                           char (*old_names)[MAX_OS_NAME],
+                                           char (*new_names)[MAX_OS_NAME],
+                                           int map_count) {
+    char (*favs)[MAX_OS_NAME] = calloc(MAX_OS_ITEMS, MAX_OS_NAME);
+    if (!favs) return;
+    int fcnt = sd_fav_load(favs, MAX_OS_ITEMS);
+    if (fcnt <= 0) {
+        free(favs);
+        return;
+    }
+
+    FILE *f = fopen(FAVORITES_FILE, "w");
+    if (f) {
+        for (int i = 0; i < fcnt; i++) {
+            if (deleted_name && deleted_name[0] && strcasecmp(favs[i], deleted_name) == 0) {
+                continue;
+            }
+            const char *out_name = favs[i];
+            for (int j = 0; j < map_count; j++) {
+                if (strcasecmp(favs[i], old_names[j]) == 0) {
+                    out_name = new_names[j];
+                    break;
+                }
+            }
+            fprintf(f, "%s\n", out_name);
+        }
+        fclose(f);
+    }
+    free(favs);
+}
+
 static void history_rewrite_after_change(const char *deleted_name,
                                          char (*old_names)[MAX_OS_NAME],
                                          char (*new_names)[MAX_OS_NAME],
@@ -279,8 +311,9 @@ void sd_renumber_os_list(void) {
             }
         }
 
-        // Update .history references to renamed files
+        // Update .history and .favorites references to renamed files
         history_rewrite_after_change(NULL, old_names, new_names, count);
+        favorites_rewrite_after_change(NULL, old_names, new_names, count);
     }
 
     free(list);
@@ -305,8 +338,9 @@ bool sd_delete_os(const char *name) {
         remove(ACTIVE_OS_FILE);
     }
 
-    // Remove deleted entry from history, then renumber remaining OS files sequentially
+    // Remove deleted entry from history & favorites, then renumber remaining OS files sequentially
     history_rewrite_after_change(name, NULL, NULL, 0);
+    favorites_rewrite_after_change(name, NULL, NULL, 0);
     sd_renumber_os_list();
     return true;
 }
@@ -376,4 +410,76 @@ void sd_history_record(const char *name, const char *action) {
         written++;
     }
     fclose(f);
+}
+
+int sd_fav_load(char out_names[][MAX_OS_NAME], int max_items) {
+    if (!s_card || !out_names || max_items <= 0) return 0;
+    FILE *f = fopen(FAVORITES_FILE, "r");
+    if (!f) return 0;
+
+    int count = 0;
+    char line[128];
+    while (fgets(line, sizeof(line), f) && count < max_items) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) {
+            line[--len] = '\0';
+        }
+        if (len == 0) continue;
+        snprintf(out_names[count], MAX_OS_NAME, "%.95s", line);
+        count++;
+    }
+    fclose(f);
+    return count;
+}
+
+bool sd_fav_contains(const char *name) {
+    if (!s_card || !name || !name[0]) return false;
+    char (*favs)[MAX_OS_NAME] = calloc(MAX_OS_ITEMS, MAX_OS_NAME);
+    if (!favs) return false;
+    int cnt = sd_fav_load(favs, MAX_OS_ITEMS);
+    bool found = false;
+    for (int i = 0; i < cnt; i++) {
+        if (strcasecmp(favs[i], name) == 0) {
+            found = true;
+            break;
+        }
+    }
+    free(favs);
+    return found;
+}
+
+bool sd_fav_toggle(const char *name) {
+    if (!s_card || !name || !name[0]) return false;
+    char (*favs)[MAX_OS_NAME] = calloc(MAX_OS_ITEMS, MAX_OS_NAME);
+    if (!favs) return false;
+    int cnt = sd_fav_load(favs, MAX_OS_ITEMS);
+
+    bool existed = false;
+    for (int i = 0; i < cnt; i++) {
+        if (strcasecmp(favs[i], name) == 0) {
+            existed = true;
+            break;
+        }
+    }
+
+    FILE *f = fopen(FAVORITES_FILE, "w");
+    if (f) {
+        if (existed) {
+            for (int i = 0; i < cnt; i++) {
+                if (strcasecmp(favs[i], name) == 0) continue;
+                fprintf(f, "%s\n", favs[i]);
+            }
+        } else {
+            fprintf(f, "%s\n", name);
+            int written = 1;
+            for (int i = 0; i < cnt && written < MAX_OS_ITEMS; i++) {
+                fprintf(f, "%s\n", favs[i]);
+                written++;
+            }
+        }
+        fclose(f);
+    }
+
+    free(favs);
+    return !existed;
 }

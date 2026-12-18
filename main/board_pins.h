@@ -40,3 +40,4 @@
 #define NVS_DIR_PATH        "/sdcard/OS/.nvs"
 #define ACTIVE_OS_FILE      "/sdcard/OS/.active_os"
 #define HISTORY_FILE        "/sdcard/OS/.history"
+#define FAVORITES_FILE      "/sdcard/OS/.favorites"

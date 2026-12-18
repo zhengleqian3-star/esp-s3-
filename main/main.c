@@ -21,6 +21,8 @@ static const char *TAG = "toy_os";
 
 static os_entry_t s_os_list[MAX_OS_ITEMS];
 static int s_os_count = 0;
+static char s_fav_list[MAX_OS_ITEMS][MAX_OS_NAME];
+static int s_fav_count = 0;
 static char s_active_os[MAX_OS_NAME] = {0};
 
 static uint64_t s_sd_used = 0;
@@ -48,9 +50,17 @@ static void on_usb_progress(const char *stage, int percent) {
     s_usb_prog_dirty = true;
 }
 
+static bool is_os_fav(const char *name) {
+    if (!name || !name[0]) return false;
+    for (int i = 0; i < s_fav_count; i++) {
+        if (strcasecmp(s_fav_list[i], name) == 0) return true;
+    }
+    return false;
+}
+
 static int total_menu_items(void) {
-    // OS items + "+ 安装新玩法" + "安装历史" + "本机信息"
-    return sd_is_mounted() ? (s_os_count + 3) : 1;
+    // OS items + "常用魔盒" + "+ 安装新玩法" + "安装历史" + "本机信息"
+    return sd_is_mounted() ? (s_os_count + 4) : 1;
 }
 
 static void format_bytes(uint64_t bytes, char *out, size_t len) {
@@ -195,6 +205,7 @@ static void render_menu(int sel, int scroll) {
 
         if (idx < s_os_count) {
             bool is_active = (s_active_os[0] && strcasecmp(s_os_list[idx].name, s_active_os) == 0);
+            bool is_fav = is_os_fav(s_os_list[idx].name);
             char sz[20];
             format_size(s_os_list[idx].size_bytes, sz, sizeof(sz));
 
@@ -206,23 +217,32 @@ static void render_menu(int sel, int scroll) {
                 disp_name[nlen - 4] = '\0';
             }
 
-            disp_draw_utf8(20, y + 4, disp_name, COL_INK, card_w - 36);
+            disp_draw_utf8(20, y + 4, disp_name, COL_INK, card_w - (is_fav ? 50 : 36));
             disp_draw_text(20, y + 24, sz, is_sel ? COL_INK : COL_MUTED_INK, 1, 1);
 
+            if (is_fav) {
+                disp_draw_utf8(8 + card_w - (is_active ? 38 : 24), y + 11, "★", COL_INK, 18);
+            }
             if (is_active) {
-                // Bright green active OS dot on right (like Image 2)
+                // Bright green active OS dot on right
                 disp_draw_dot(8 + card_w - 14, y + row_h / 2, 5, COL_ACTIVE_DOT, COL_INK);
-            } else if (is_sel) {
+            } else if (is_sel && !is_fav) {
                 // Small selection indicator block
                 disp_fill_rect(8 + card_w - 14, y + row_h / 2 - 3, 6, 6, COL_INK);
             }
         } else if (idx == s_os_count) {
+            // ★ 常用魔盒
+            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_YELLOW_PILL);
+            char fav_lbl[32];
+            snprintf(fav_lbl, sizeof(fav_lbl), "★ 常用魔盒 (%d)", s_fav_count);
+            disp_draw_utf8(20, y + 11, fav_lbl, COL_INK, card_w - 28);
+        } else if (idx == s_os_count + 1) {
             // + 安装新玩法
             disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_LIME_DARK);
             disp_draw_utf8(20, y + 11, "+ 安装新玩法", COL_INK, card_w - 28);
-        } else if (idx == s_os_count + 1) {
+        } else if (idx == s_os_count + 2) {
             // 安装历史
-            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_YELLOW_PILL);
+            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_DARK_BAR);
             disp_draw_utf8(20, y + 11, "安装历史", COL_INK, card_w - 28);
         } else {
             // 本机信息
@@ -243,7 +263,7 @@ static void render_menu(int sel, int scroll) {
         disp_fill_rect(LCD_H_RES - 10, thumb_y, 5, thumb_h, COL_INK);
     }
 
-    draw_footer("OK启动  长按OK删除");
+    draw_footer("OK启动 长按收藏/删除");
     disp_flush();
 }
 
@@ -322,12 +342,163 @@ static void reload_sd(void) {
     sd_unmount();
     if (sd_mount() == ESP_OK) {
         s_os_count = sd_scan_os_list(s_os_list, MAX_OS_ITEMS);
+        s_fav_count = sd_fav_load(s_fav_list, MAX_OS_ITEMS);
         sd_read_active_os(s_active_os, sizeof(s_active_os));
         s_sd_space_ok = sd_get_space_info(&s_sd_used, &s_sd_free, &s_sd_total);
     } else {
         s_os_count = 0;
+        s_fav_count = 0;
         s_active_os[0] = '\0';
         s_sd_space_ok = false;
+    }
+}
+
+// Long-press OS management dialog: 0=cancel, 1=toggle favorite, 2=delete
+static int os_manage_dialog(const char *os_name, bool is_fav) {
+    int choice = 0;
+    const char *labels[3] = {
+        is_fav ? "移出常用魔盒" : "加入常用魔盒",
+        "删除此系统镜像",
+        "返回列表"
+    };
+
+    while (1) {
+        disp_clear_grid();
+        draw_header("操作菜单");
+
+        disp_draw_card(8, 56, LCD_H_RES - 16, 32, COL_DARK_BAR, false);
+        disp_draw_utf8(16, 64, os_name, COL_WHITE_TXT, LCD_H_RES - 32);
+
+        for (int i = 0; i < 3; i++) {
+            int y = 98 + i * 52;
+            bool is_sel = (i == choice);
+            uint16_t fill = COL_CARD_BG;
+            uint16_t fg = COL_INK;
+            if (is_sel) {
+                fill = (i == 1) ? COL_RED_ALERT : (i == 0 ? COL_YELLOW_PILL : COL_LIME);
+                fg = (i == 1) ? COL_WHITE_TXT : COL_INK;
+            }
+            disp_draw_card(8, y, LCD_H_RES - 16, 44, fill, true);
+            disp_draw_utf8(22, y + 14, labels[i], fg, LCD_H_RES - 44);
+        }
+
+        draw_footer("旋钮选择  按压确认  A返回");
+        disp_flush();
+
+        while (1) {
+            input_event_t ev = input_poll(100);
+            if (ev == INPUT_UP) {
+                choice = (choice > 0) ? (choice - 1) : 2;
+                break;
+            }
+            if (ev == INPUT_DOWN) {
+                choice = (choice + 1) % 3;
+                break;
+            }
+            if (ev == INPUT_BACK) return 0;
+            if (ev == INPUT_OK) {
+                if (choice == 0) return 1;
+                if (choice == 1) return 2;
+                return 0;
+            }
+        }
+    }
+}
+
+static void do_switch_os(const char *os_name, uint32_t size_bytes);
+
+// Screen: ★ 常用魔盒
+static void screen_favorites(void) {
+    int sel = 0;
+    int scroll = 0;
+    const int vis = 4;
+
+    while (1) {
+        // Build list of favorited OS entries that currently exist
+        int fav_idx[MAX_OS_ITEMS];
+        int count = 0;
+        for (int i = 0; i < s_fav_count; i++) {
+            for (int j = 0; j < s_os_count; j++) {
+                if (strcasecmp(s_fav_list[i], s_os_list[j].name) == 0) {
+                    fav_idx[count++] = j;
+                    break;
+                }
+            }
+        }
+        if (sel >= count) sel = (count > 0) ? (count - 1) : 0;
+        if (sel < scroll) scroll = sel;
+        if (sel >= scroll + vis) scroll = sel - vis + 1;
+
+        disp_clear_grid();
+        draw_header("常用魔盒");
+
+        if (count == 0) {
+            disp_draw_card(8, 76, LCD_H_RES - 16, 120, COL_CARD_BG, true);
+            disp_fill_rect(10, 78, LCD_H_RES - 20, 8, COL_YELLOW_PILL);
+            disp_draw_utf8(24, 108, "常用魔盒为空", COL_INK, LCD_H_RES - 48);
+            disp_draw_utf8(24, 140, "主页长按OK加入常用", COL_MUTED_INK, LCD_H_RES - 48);
+            draw_footer("A返回");
+            disp_flush();
+        } else {
+            for (int i = 0; i < vis && (scroll + i) < count; i++) {
+                int k = fav_idx[scroll + i];
+                int y = 60 + i * 50;
+                bool is_sel = ((scroll + i) == sel);
+                bool is_active = (s_active_os[0] && strcasecmp(s_os_list[k].name, s_active_os) == 0);
+
+                disp_draw_card(8, y, LCD_H_RES - 16, 44, is_sel ? COL_LIME : COL_CARD_BG, true);
+                disp_fill_rect(10, y + 2, 5, 40, is_sel ? COL_INK : COL_YELLOW_PILL);
+
+                char disp_name[MAX_OS_NAME];
+                snprintf(disp_name, sizeof(disp_name), "%s", s_os_list[k].name);
+                size_t nlen = strlen(disp_name);
+                if (nlen > 4 && strcasecmp(disp_name + nlen - 4, ".bin") == 0) {
+                    disp_name[nlen - 4] = '\0';
+                }
+                char sz[20];
+                format_size(s_os_list[k].size_bytes, sz, sizeof(sz));
+
+                disp_draw_utf8(20, y + 5, disp_name, COL_INK, LCD_H_RES - 52);
+                disp_draw_text(20, y + 26, sz, is_sel ? COL_INK : COL_MUTED_INK, 1, 1);
+
+                if (is_active) {
+                    disp_draw_dot(LCD_H_RES - 22, y + 22, 5, COL_ACTIVE_DOT, COL_INK);
+                } else {
+                    disp_draw_utf8(LCD_H_RES - 32, y + 14, "★", COL_INK, 18);
+                }
+            }
+            draw_footer("OK启动 长按移出 A返回");
+            disp_flush();
+        }
+
+        while (1) {
+            input_event_t ev = input_poll(100);
+            if (ev == INPUT_BACK) return;
+            if (count == 0) {
+                if (ev == INPUT_OK) return;
+                continue;
+            }
+            if (ev == INPUT_UP) {
+                sel = (sel > 0) ? (sel - 1) : (count - 1);
+                break;
+            }
+            if (ev == INPUT_DOWN) {
+                sel = (sel + 1) % count;
+                break;
+            }
+            if (ev == INPUT_OK) {
+                int k = fav_idx[sel];
+                do_switch_os(s_os_list[k].name, s_os_list[k].size_bytes);
+                break;
+            }
+            if (ev == INPUT_OK_LONG) {
+                int k = fav_idx[sel];
+                sd_fav_toggle(s_os_list[k].name);
+                s_fav_count = sd_fav_load(s_fav_list, MAX_OS_ITEMS);
+                show_message("常用魔盒", "已移出常用魔盒", COL_YELLOW_PILL);
+                break;
+            }
+        }
     }
 }
 
@@ -611,16 +782,25 @@ void app_main(void) {
                 flasher_boot_current_os();
             }
         } else if (ev == INPUT_OK_LONG) {
-            // Long-press OK on an OS item -> confirm & delete!
+            // Long-press OK on an OS item -> manage (add/remove 常用魔盒 or delete)
             if (sd_is_mounted() && sel < s_os_count) {
-                if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除", true)) {
-                    if (sd_delete_os(s_os_list[sel].name)) {
-                        show_message("删除成功", "已从内存卡删除", COL_LIME);
-                        reload_sd();
-                        sel = 0;
-                        scroll = 0;
-                    } else {
-                        show_message("删除失败", "无法删除文件", COL_RED_ALERT);
+                bool is_fav = is_os_fav(s_os_list[sel].name);
+                int act = os_manage_dialog(s_os_list[sel].name, is_fav);
+                if (act == 1) {
+                    bool added = sd_fav_toggle(s_os_list[sel].name);
+                    s_fav_count = sd_fav_load(s_fav_list, MAX_OS_ITEMS);
+                    show_message("常用魔盒", added ? "已加入常用魔盒" : "已移出常用魔盒",
+                                 added ? COL_LIME : COL_YELLOW_PILL);
+                } else if (act == 2) {
+                    if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除", true)) {
+                        if (sd_delete_os(s_os_list[sel].name)) {
+                            show_message("删除成功", "已从内存卡删除", COL_LIME);
+                            reload_sd();
+                            sel = 0;
+                            scroll = 0;
+                        } else {
+                            show_message("删除失败", "无法删除文件", COL_RED_ALERT);
+                        }
                     }
                 }
             }
@@ -630,8 +810,10 @@ void app_main(void) {
             } else if (sel < s_os_count) {
                 do_switch_os(s_os_list[sel].name, s_os_list[sel].size_bytes);
             } else if (sel == s_os_count) {
-                screen_install_new();
+                screen_favorites();
             } else if (sel == s_os_count + 1) {
+                screen_install_new();
+            } else if (sel == s_os_count + 2) {
                 screen_history();
             } else {
                 screen_device_info();

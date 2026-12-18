@@ -37,3 +37,6 @@ void sd_renumber_os_list(void);
 bool sd_get_space_info(uint64_t *used_bytes, uint64_t *free_bytes, uint64_t *total_bytes);
 void sd_history_record(const char *name, const char *action);
 int sd_history_load(history_entry_t *out_list, int max_items);
+int sd_fav_load(char out_names[][MAX_OS_NAME], int max_items);
+bool sd_fav_contains(const char *name);
+bool sd_fav_toggle(const char *name);
