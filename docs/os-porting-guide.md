@@ -34,9 +34,10 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 3. **音频**：若使用 ES8311，配置 `I2C0 (SDA=5, SCL=15, 0x18)`、`I2S0 (MCLK=16, BCLK=8, WS=17, DOUT=6, DIN=18)` 与功放 `GPIO 3`。
 4. **电池电量与充电检测（强制）**：参考 [main/battery.c](../main/battery.c) 初始化 `GPIO 7`（`ADC1_CHANNEL_6`，12 dB 衰减，1:1 分压 `Vbat = Vadc × 2`）与 `GPIO 42`（低电平有效 = 充电中），在状态栏实时显示电量百分比与充电标识。
 5. **TF 卡扩展入口页面（强制）**：挂载 1-bit SDMMC（`CLK=45, CMD=47, D0=21`，开启 `SDMMC_SLOT_FLAG_INTERNAL_PULLUP`，FAT32 `/sdcard`），在固件主菜单提供 **「TF 卡 / 扩展空间」** 页面，用于后续扩展小游戏、实用工具与外部资源。所有扩展数据仅允许读写 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`，**严禁改动 `/sdcard/OS/`**。
-6. **手机式超长待机与息屏唤醒（强制）**：
-   - 无操作 `20~30s` 自动降背光（`GPIO 14` LEDC 15%）；
-   - 无操作 `45~60s`（或快捷息屏）关背光、发 ST7789 `0x28 (DISPOFF)` + `0x10 (SLPIN)`、拉低 `GPIO 3`（功放）、进 `esp_light_sleep_start()`，支持 `GPIO 1 / 39 / 48` 按键秒唤醒恢复原页面；
+6. **手机式超长待机与息屏唤醒（强制，必须有明确开通/开关方式）**：
+   - **开通与触发方式**：在设置/系统页提供 **「超长待机：开 / 关」**（NVS 持久化，可选息屏时长 `30s / 1m / 3m / 常亮`），并支持快捷手动息屏（如 **长按 A 键 1.5s** 或菜单 **「立即息屏待机」**）；关闭时保持常亮不休眠。
+   - 开启后：无操作 `20~30s` 自动降背光（`GPIO 14` LEDC 15%）；
+   - 无操作 `45~60s`（或手动快捷息屏）关背光、发 ST7789 `0x28 (DISPOFF)` + `0x10 (SLPIN)`、拉低 `GPIO 3`（功放）、进 `esp_light_sleep_start()`，支持 `GPIO 1 / 39 / 48` 按键秒唤醒恢复原页面；
    - 息屏 `10~15 min` 且未充电（`GPIO 42 == 1`）时保存状态并进 `esp_deep_sleep_start()`，使用 **RTC 引脚 `GPIO 1`（A 键）低电平 `EXT0/EXT1` 唤醒**（`GPIO 39/48` 非 RTC 引脚，仅用于 Light Sleep）。
 7. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
 
