@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "driver/gpio.h"
-#include "driver/usb_serial_jtag.h"
+#include "soc/usb_serial_jtag_struct.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
@@ -112,6 +112,10 @@ void battery_read(battery_info_t *out) {
     memset(out, 0, sizeof(*out));
     if (!s_inited || !s_adc) return;
 
+    // Snapshot USB SOF frame counter before the 6.4ms ADC sampling window.
+    // On ESP32-S3, USB host sends 1 SOF/ms when plugged in; counter freezes immediately when unplugged!
+    uint32_t sof_before = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+
     // 32 samples spread over ~6.4ms to average out TPS61023 boost & 20kHz backlight PWM ripple
     int samples[32];
     int got = 0;
@@ -127,6 +131,9 @@ void battery_read(battery_info_t *out) {
         }
         esp_rom_delay_us(200);
     }
+
+    uint32_t sof_after = USB_SERIAL_JTAG.fram_num.sof_frame_index;
+    bool usb_conn = (sof_after != sof_before);
 
     if (got < 12) return;
     qsort(samples, (size_t)got, sizeof(int), cmp_int);
@@ -158,7 +165,6 @@ void battery_read(battery_info_t *out) {
     }
 
     bool stdby_full = (gpio_get_level(PIN_CHG_STAT) == 0);
-    bool usb_conn = usb_serial_jtag_is_connected();
 
     // When USB is unplugged, immediately reset voltage floor so charging indicator stops right away
     if (s_prev_usb_conn && !usb_conn) {
