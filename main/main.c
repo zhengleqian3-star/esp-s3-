@@ -111,37 +111,39 @@ static void draw_footer(const char *hint) {
     disp_draw_utf8(16, 274, hint, COL_WHITE_TXT, LCD_H_RES - 32);
 }
 
-// Storage & Memory Strip (y = 54..86)
+// Storage & Device Memory Strip (y = 52..97)
 static void draw_storage_bar(void) {
-    disp_draw_card(8, 54, LCD_H_RES - 16, 32, COL_CARD_BG, false);
+    disp_draw_card(8, 52, LCD_H_RES - 16, 45, COL_CARD_BG, false);
 
     if (sd_is_mounted() && s_sd_space_ok && s_sd_total > 0) {
         char u_str[16], f_str[16], line[48];
         format_bytes(s_sd_used, u_str, sizeof(u_str));
         format_bytes(s_sd_free, f_str, sizeof(f_str));
         snprintf(line, sizeof(line), "占用%s 剩余%s", u_str, f_str);
-        disp_draw_utf8(14, 57, line, COL_INK, LCD_H_RES - 28);
+        disp_draw_utf8(14, 55, line, COL_INK, LCD_H_RES - 28);
 
         int pct = (int)((s_sd_used * 100ULL) / s_sd_total);
         if (pct == 0 && s_sd_used > 0) pct = 2;
         if (pct > 100) pct = 100;
 
-        // 8px lime storage progress bar with 2px black border
-        disp_fill_rect(14, 75, LCD_H_RES - 28, 7, COL_CREAM);
-        disp_draw_rect(14, 75, LCD_H_RES - 28, 7, COL_INK);
+        // 6px lime storage progress bar with border
+        disp_fill_rect(14, 72, LCD_H_RES - 28, 6, COL_CREAM);
+        disp_draw_rect(14, 72, LCD_H_RES - 28, 6, COL_INK);
         int fill_w = ((LCD_H_RES - 32) * pct) / 100;
         if (fill_w > 0) {
-            disp_fill_rect(16, 77, fill_w, 3, COL_LIME);
+            disp_fill_rect(16, 74, fill_w, 2, COL_LIME);
         }
     } else if (!sd_is_mounted()) {
         const char *st = (sd_get_status() == SD_STATUS_BAD_FS) ? "内存卡格式不支持" : "未检测到内存卡";
-        disp_draw_utf8(14, 62, st, COL_RED_ALERT, LCD_H_RES - 28);
-    } else {
-        uint32_t free_kb = (uint32_t)(esp_get_free_heap_size() / 1024);
-        char line[48];
-        snprintf(line, sizeof(line), "空闲内存 %luKB", (unsigned long)free_kb);
-        disp_draw_utf8(14, 62, line, COL_INK, LCD_H_RES - 28);
+        disp_draw_utf8(14, 56, st, COL_RED_ALERT, LCD_H_RES - 28);
     }
+
+    // Device memory row (Flash + live free RAM)
+    uint32_t free_total_kb = (uint32_t)((esp_get_free_heap_size() +
+                                         heap_caps_get_free_size(MALLOC_CAP_SPIRAM)) / 1024);
+    char mem_line[48];
+    snprintf(mem_line, sizeof(mem_line), "本机内存 16M  剩%.1fM", free_total_kb / 1024.0);
+    disp_draw_utf8(14, 80, mem_line, COL_MUTED_INK, LCD_H_RES - 28);
 }
 
 static void render_menu(int sel, int scroll) {
@@ -151,32 +153,32 @@ static void render_menu(int sel, int scroll) {
 
     if (!sd_is_mounted()) {
         bool bad_fs = (sd_get_status() == SD_STATUS_BAD_FS);
-        disp_draw_card(8, 94, LCD_H_RES - 16, 114, COL_CARD_BG, true);
-        disp_fill_rect(10, 96, 6, 110, bad_fs ? COL_YELLOW_PILL : COL_RED_ALERT);
+        disp_draw_card(8, 102, LCD_H_RES - 16, 110, COL_CARD_BG, true);
+        disp_fill_rect(10, 104, 6, 106, bad_fs ? COL_YELLOW_PILL : COL_RED_ALERT);
 
         if (bad_fs) {
-            disp_draw_utf8(22, 104, "内存卡格式不支持", COL_RED_ALERT, LCD_H_RES - 36);
-            disp_draw_utf8(22, 128, "请格式化为 FAT32 格式", COL_INK, LCD_H_RES - 36);
-            disp_draw_utf8(22, 152, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
-            disp_draw_utf8(22, 178, "按 B 键重新检测", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 112, "内存卡格式不支持", COL_RED_ALERT, LCD_H_RES - 36);
+            disp_draw_utf8(22, 134, "请格式化为 FAT32 格式", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 156, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 180, "按 B 键重新检测", COL_INK, LCD_H_RES - 36);
         } else {
-            disp_draw_utf8(22, 104, "未检测到内存卡", COL_RED_ALERT, LCD_H_RES - 36);
-            disp_draw_utf8(22, 128, "请插入 FAT32 格式内存卡", COL_INK, LCD_H_RES - 36);
-            disp_draw_utf8(22, 152, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
-            disp_draw_utf8(22, 178, "插卡后按 B 键刷新", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 112, "未检测到内存卡", COL_RED_ALERT, LCD_H_RES - 36);
+            disp_draw_utf8(22, 134, "请插入 FAT32 格式内存卡", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 156, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 180, "插卡后按 B 键刷新", COL_INK, LCD_H_RES - 36);
         }
 
-        disp_draw_card(8, 220, LCD_H_RES - 16, 40, COL_LIME, true);
-        disp_draw_utf8(20, 232, "> 启动当前系统", COL_INK, LCD_H_RES - 40);
+        disp_draw_card(8, 222, LCD_H_RES - 16, 40, COL_LIME, true);
+        disp_draw_utf8(20, 234, "> 启动当前系统", COL_INK, LCD_H_RES - 40);
 
         draw_footer("OK启动  B刷新");
         disp_flush();
         return;
     }
 
-    const int list_y = 92;
-    const int row_h = 39;
-    const int row_gap = 5;
+    const int list_y = 102;
+    const int row_h = 38;
+    const int row_gap = 4;
     const int visible_rows = 4;
     int total = total_menu_items();
 

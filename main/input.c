@@ -21,6 +21,55 @@ static inline uint8_t read_enc_ab(void) {
     return (uint8_t)((gpio_get_level(PIN_ENC_A) << 1) | gpio_get_level(PIN_ENC_B));
 }
 
+// High-resolution 1kHz encoder state (runs in esp_timer task, never starves IDLE WDT)
+static uint8_t s_enc_prev_ab = 0;
+static int s_enc_accum = 0;
+static int64_t s_enc_last_edge_us = 0;
+static int64_t s_enc_cooldown_until_us = 0;
+
+static void enc_timer_cb(void *arg) {
+    (void)arg;
+    int64_t now = esp_timer_get_time();
+    uint8_t cur_ab = read_enc_ab();
+
+    if (cur_ab != s_enc_prev_ab) {
+        int8_t d = QDEC_TABLE[(s_enc_prev_ab << 2) | cur_ab];
+        s_enc_prev_ab = cur_ab;
+
+        if (now < s_enc_cooldown_until_us) {
+            // Ignore contact bounce immediately after emitting a detent step
+            return;
+        }
+
+        if (d != 0) {
+            // If direction reversed mid-step or idle > 80ms, reset partial count
+            if ((now - s_enc_last_edge_us) > 80000 ||
+                (s_enc_accum > 0 && d < 0) ||
+                (s_enc_accum < 0 && d > 0)) {
+                s_enc_accum = 0;
+            }
+            s_enc_last_edge_us = now;
+            s_enc_accum += d;
+
+            // Direction verified on Badge-5 LCD v2 (clockwise = DOWN, counter-clockwise = UP)
+            if (s_enc_accum >= 4) {
+                s_enc_accum = 0;
+                s_enc_cooldown_until_us = now + 65000; // 65ms anti-double-jump cooldown
+                input_event_t ev = INPUT_UP;
+                if (s_queue) xQueueSend(s_queue, &ev, 0);
+            } else if (s_enc_accum <= -4) {
+                s_enc_accum = 0;
+                s_enc_cooldown_until_us = now + 65000;
+                input_event_t ev = INPUT_DOWN;
+                if (s_queue) xQueueSend(s_queue, &ev, 0);
+            }
+        }
+    } else if (s_enc_accum != 0 && (now - s_enc_last_edge_us) > 80000) {
+        // Clear any leftover partial transitions after settling
+        s_enc_accum = 0;
+    }
+}
+
 typedef struct {
     int pin;
     input_event_t ev;
@@ -31,8 +80,6 @@ typedef struct {
 
 static void input_task(void *arg) {
     (void)arg;
-    uint8_t prev_ab = read_enc_ab();
-    int enc_accum = 0;
 
     btn_state_t btns[3] = {
         { PIN_BTN_OK, INPUT_OK,   1, 1, 0 },
@@ -54,23 +101,6 @@ static void input_task(void *arg) {
 
     while (1) {
         now = esp_timer_get_time();
-
-        // Rotary encoder scan (4 transitions per detent)
-        uint8_t cur_ab = read_enc_ab();
-        if (cur_ab != prev_ab) {
-            int8_t d = QDEC_TABLE[(prev_ab << 2) | cur_ab];
-            prev_ab = cur_ab;
-            enc_accum += d;
-            if (enc_accum >= 4) {
-                enc_accum = 0;
-                input_event_t ev = INPUT_DOWN;
-                xQueueSend(s_queue, &ev, 0);
-            } else if (enc_accum <= -4) {
-                enc_accum = 0;
-                input_event_t ev = INPUT_UP;
-                xQueueSend(s_queue, &ev, 0);
-            }
-        }
 
         // Button debounce (25 ms) + OK long-press detection (750 ms)
         for (int i = 0; i < 3; i++) {
@@ -110,7 +140,7 @@ static void input_task(void *arg) {
             }
         }
 
-        vTaskDelay(pdMS_TO_TICKS(5) > 0 ? pdMS_TO_TICKS(5) : 1);
+        vTaskDelay(pdMS_TO_TICKS(10) > 0 ? pdMS_TO_TICKS(10) : 1);
     }
 }
 
@@ -126,6 +156,17 @@ void input_init(void) {
     gpio_config(&in_cfg);
 
     s_queue = xQueueCreate(32, sizeof(input_event_t));
+    s_enc_prev_ab = read_enc_ab();
+
+    const esp_timer_create_args_t enc_timer_args = {
+        .callback = enc_timer_cb,
+        .name = "mb-enc",
+    };
+    esp_timer_handle_t enc_timer = NULL;
+    if (esp_timer_create(&enc_timer_args, &enc_timer) == ESP_OK) {
+        esp_timer_start_periodic(enc_timer, 1000); // 1 kHz quadrature sampling
+    }
+
     xTaskCreate(input_task, "mb-input", 3072, NULL, 5, NULL);
 }
 
