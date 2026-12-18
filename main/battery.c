@@ -7,6 +7,7 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
+#include "esp_rom_sys.h"
 #include "esp_log.h"
 
 static const char *TAG = "battery";
@@ -14,6 +15,11 @@ static const char *TAG = "battery";
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static adc_cali_handle_t s_cali = NULL;
 static bool s_inited = false;
+
+// Temporal smoothing & hysteresis state to prevent display jitter
+static bool s_has_filter = false;
+static int s_filtered_mv = 0;
+static int s_reported_pct = -1;
 
 static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a) - (*(const int *)b);
@@ -49,7 +55,7 @@ static int mv_to_percent(int mv) {
 void battery_init(void) {
     if (s_inited) return;
 
-    // Charging status pin (GPIO 42, active LOW)
+    // TP4056 STDBY pin (GPIO 42, active LOW = charge full/standby, 100k external pull-up)
     gpio_config_t chg_cfg = {
         .pin_bit_mask = (1ULL << PIN_CHG_STAT),
         .mode = GPIO_MODE_INPUT,
@@ -99,39 +105,66 @@ void battery_read(battery_info_t *out) {
     memset(out, 0, sizeof(*out));
     if (!s_inited || !s_adc) return;
 
-    int samples[16];
+    // 32 samples spread over ~6.4ms to average out TPS61023 boost & 20kHz backlight PWM ripple
+    int samples[32];
     int got = 0;
-    for (int i = 0; i < 16; i++) {
+    for (int i = 0; i < 32; i++) {
         int raw = 0;
         if (adc_oneshot_read(s_adc, ADC_CHANNEL_6, &raw) == ESP_OK) {
             int mv = 0;
             if (s_cali && adc_cali_raw_to_voltage(s_cali, raw, &mv) == ESP_OK) {
                 samples[got++] = mv;
             } else {
-                // Fallback linear approximation for 12dB atten (~3100mV full scale)
                 samples[got++] = (raw * 3100) / 4095;
             }
         }
+        esp_rom_delay_us(200);
     }
 
-    if (got < 6) return;
+    if (got < 12) return;
     qsort(samples, (size_t)got, sizeof(int), cmp_int);
 
-    // Trim lowest 2 and highest 2 samples
+    // Trim lowest 25% and highest 25% to reject switching spikes
+    int trim = got / 4;
     int sum = 0;
     int cnt = 0;
-    for (int i = 2; i < got - 2; i++) {
+    for (int i = trim; i < got - trim; i++) {
         sum += samples[i];
         cnt++;
     }
     if (cnt <= 0) return;
 
-    // Badge-5 LCD v2 uses 1:1 voltage divider -> Vbat = Vadc * 2
+    // Badge-5 LCD v2 uses R24=100k / R25=100k (1:1 divider) -> Vbat = Vadc * 2
     int vbat_mv = (sum * 2 + cnt / 2) / cnt;
-    out->voltage_mv = vbat_mv;
-    out->charging = (gpio_get_level(PIN_CHG_STAT) == 0);
-    if (vbat_mv >= 2500 && vbat_mv <= 4600) {
+
+    // Low-pass EMA filter across reads to eliminate jitter
+    if (!s_has_filter || abs(vbat_mv - s_filtered_mv) > 350) {
+        s_filtered_mv = vbat_mv;
+        s_has_filter = true;
+    } else {
+        s_filtered_mv = (s_filtered_mv * 7 + vbat_mv + 4) / 8;
+    }
+
+    bool stdby_full = (gpio_get_level(PIN_CHG_STAT) == 0);
+    out->voltage_mv = s_filtered_mv;
+    out->charging = stdby_full;
+
+    if (s_filtered_mv >= 2500 && s_filtered_mv <= 4600) {
         out->valid = true;
-        out->percent = mv_to_percent(vbat_mv);
+        int raw_pct = stdby_full ? 100 : mv_to_percent(s_filtered_mv);
+        if (s_reported_pct < 0) {
+            s_reported_pct = raw_pct;
+        } else {
+            int diff = raw_pct - s_reported_pct;
+            // 2% deadband hysteresis + max +-1% step per refresh to prevent jumpy display
+            if (diff >= 2) {
+                s_reported_pct += (diff > 15) ? diff : 1;
+            } else if (diff <= -2) {
+                s_reported_pct += (diff < -15) ? diff : -1;
+            }
+        }
+        if (s_reported_pct < 0) s_reported_pct = 0;
+        if (s_reported_pct > 100) s_reported_pct = 100;
+        out->percent = s_reported_pct;
     }
 }
