@@ -125,11 +125,11 @@ static void handle_put_common(const char *full_path, const char *os_hist_name, u
     if (s_prog_cb) s_prog_cb("正在通过 USB 接收固件...", 0);
     usb_write_str("READY\n");
 
-    uint32_t received = 0;
+    uint64_t received = 0;
     int last_pct = -1;
     bool ok = true;
 
-    while (received < total_size) {
+    while (received < (uint64_t)total_size) {
         uint8_t hdr[8];
         if (!usb_read_exact(hdr, 8, 5000)) {
             ok = false;
@@ -138,7 +138,7 @@ static void handle_put_common(const char *full_path, const char *os_hist_name, u
         uint32_t clen = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16) | ((uint32_t)hdr[3] << 24);
         uint32_t ccrc = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8) | ((uint32_t)hdr[6] << 16) | ((uint32_t)hdr[7] << 24);
 
-        if (clen == 0 || clen > max_chunk || received + clen > total_size) {
+        if (clen == 0 || clen > max_chunk || received + (uint64_t)clen > (uint64_t)total_size) {
             usb_write_str("NAK\n");
             ok = false;
             break;
@@ -217,8 +217,14 @@ static void handle_put_path(const char *rel_path, uint32_t total_size) {
         usb_write_str("ERR BAD_PATH\n");
         return;
     }
-    if (total_size > 512UL * 1024UL * 1024UL) {
+    // FAT32 physical single-file ceiling is 4 GiB - 1 (0xFFFFFFFF)
+    if (total_size > 0xFFFFF000UL) {
         usb_write_str("ERR BAD_SIZE\n");
+        return;
+    }
+    uint64_t free_bytes = 0;
+    if (sd_get_space_info(NULL, &free_bytes, NULL) && (uint64_t)total_size > free_bytes) {
+        usb_write_str("ERR NO_SPACE\n");
         return;
     }
 
