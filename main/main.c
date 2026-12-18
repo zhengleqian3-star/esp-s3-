@@ -809,9 +809,9 @@ void app_main(void) {
             render_menu(sel, scroll);
         }
 
-        // Refresh battery every 5 seconds & animate smartphone charging bar every 450 ms
+        // Refresh battery every 2 seconds & animate smartphone charging bar every 450 ms
         int64_t now_us = esp_timer_get_time();
-        if (!usb_sync_is_busy() && (now_us - last_bat_us) >= 5000000LL) {
+        if (!usb_sync_is_busy() && (now_us - last_bat_us) >= 2000000LL) {
             last_bat_us = now_us;
             battery_info_t nb;
             battery_read(&nb);

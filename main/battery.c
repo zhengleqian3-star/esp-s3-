@@ -26,6 +26,7 @@ static bool s_has_filter = false;
 static int s_filtered_mv = 0;
 static int s_min_mv = 0;
 static int s_reported_pct = -1;
+static bool s_prev_usb_conn = false;
 
 static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a) - (*(const int *)b);
@@ -158,8 +159,16 @@ void battery_read(battery_info_t *out) {
 
     bool stdby_full = (gpio_get_level(PIN_CHG_STAT) == 0);
     bool usb_conn = usb_serial_jtag_is_connected();
-    // Detect active charging: USB connected, STDBY full, voltage climbed >= 50mV, or >= 4.14V
-    bool likely_charging = stdby_full || usb_conn || (s_filtered_mv >= s_min_mv + 50) || (s_filtered_mv >= 4140);
+
+    // When USB is unplugged, immediately reset voltage floor so charging indicator stops right away
+    if (s_prev_usb_conn && !usb_conn) {
+        s_min_mv = s_filtered_mv;
+    }
+    s_prev_usb_conn = usb_conn;
+
+    // Detect charging WITHOUT false-triggering on a freshly full unplugged battery (>=4.14V)!
+    // PC USB -> usb_conn; Wall charger -> stdby_full (GPIO 42 LOW) or voltage climbed >= 60mV
+    bool likely_charging = stdby_full || usb_conn || (s_filtered_mv >= s_min_mv + 60);
 
     out->voltage_mv = s_filtered_mv;
     out->charging = likely_charging;
