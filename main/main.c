@@ -4,24 +4,37 @@
 #include "sdcard.h"
 #include "flasher.h"
 #include "usb_sync.h"
+#include "battery.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
 
-static const char *TAG = "multiboot";
+static const char *TAG = "toy_os";
 
 static os_entry_t s_os_list[MAX_OS_ITEMS];
 static int s_os_count = 0;
 static char s_active_os[MAX_OS_NAME] = {0};
+
+static uint64_t s_sd_used = 0;
+static uint64_t s_sd_free = 0;
+static uint64_t s_sd_total = 0;
+static bool s_sd_space_ok = false;
+
+static battery_info_t s_bat = {0};
+
 static volatile bool s_need_reload = false;
 static volatile bool s_usb_prog_dirty = false;
 static volatile int s_usb_prog_pct = 0;
 static char s_usb_prog_stage[64] = {0};
+static char s_prog_title[64] = {0};
 
 static void on_usb_reload(void) {
     s_need_reload = true;
@@ -36,7 +49,18 @@ static void on_usb_progress(const char *stage, int percent) {
 }
 
 static int total_menu_items(void) {
-    return sd_is_mounted() ? (s_os_count + 2) : 1;
+    // OS items + "+ 安装新玩法" + "安装历史" + "本机信息"
+    return sd_is_mounted() ? (s_os_count + 3) : 1;
+}
+
+static void format_bytes(uint64_t bytes, char *out, size_t len) {
+    if (bytes >= 1024ULL * 1024ULL * 1024ULL) {
+        snprintf(out, len, "%.1fGB", (double)bytes / (1024.0 * 1024.0 * 1024.0));
+    } else if (bytes >= 1024ULL * 1024ULL) {
+        snprintf(out, len, "%.1fMB", (double)bytes / (1024.0 * 1024.0));
+    } else {
+        snprintf(out, len, "%lluKB", (unsigned long long)(bytes / 1024ULL));
+    }
 }
 
 static void format_size(uint32_t bytes, char *out, size_t len) {
@@ -47,184 +71,204 @@ static void format_size(uint32_t bytes, char *out, size_t len) {
     }
 }
 
-static void draw_header(const char *title, const char *subtitle) {
-    disp_fill_rect(0, 0, LCD_H_RES, 64, COL_HEADER);
-    disp_draw_utf8(12, 22, title, COL_ACCENT, LCD_H_RES - 24);
-    disp_draw_utf8(12, 42, subtitle, COL_MUTED, LCD_H_RES - 24);
-    disp_fill_rect(0, 64, LCD_H_RES, 2, COL_BORDER);
+// Retro-Tech Header (y = 20..50, bezel-safe)
+static void draw_header(const char *title) {
+    // Acid-lime "TOY" cartridge badge on left
+    disp_fill_rect(8, 22, 34, 22, COL_LIME);
+    disp_draw_rect2(8, 22, 34, 22, COL_INK);
+    disp_draw_text(13, 29, "TOY", COL_INK, 1, 1);
+
+    // Main title
+    disp_draw_utf8(46, 25, title, COL_INK, 120);
+
+    // Golden yellow battery pill on right (x = 172..228, y = 22..44)
+    disp_fill_rect(172, 22, 56, 22, COL_YELLOW_PILL);
+    disp_draw_rect2(172, 22, 56, 22, COL_INK);
+    // Tiny battery terminal nub
+    disp_fill_rect(228, 28, 4, 10, COL_INK);
+
+    char bat_txt[16];
+    if (s_bat.valid) {
+        if (s_bat.charging) {
+            snprintf(bat_txt, sizeof(bat_txt), "+%d%%", s_bat.percent);
+        } else {
+            snprintf(bat_txt, sizeof(bat_txt), "%d%%", s_bat.percent);
+        }
+    } else {
+        snprintf(bat_txt, sizeof(bat_txt), "USB");
+    }
+    int tx = 172 + (56 - (int)strlen(bat_txt) * 8) / 2;
+    disp_draw_text(tx, 29, bat_txt, COL_INK, 1, 1);
+
+    // Crisp 2px divider rule under header
+    disp_fill_rect(8, 48, LCD_H_RES - 16, 2, COL_INK);
 }
 
+// Retro Dark-Slate Footer Pill (y = 272..294, bezel-safe)
 static void draw_footer(const char *hint) {
-    disp_fill_rect(0, LCD_V_RES - 36, LCD_H_RES, 2, COL_BORDER);
-    disp_fill_rect(0, LCD_V_RES - 34, LCD_H_RES, 34, COL_HEADER);
-    disp_draw_utf8(10, LCD_V_RES - 28, hint, COL_MUTED, LCD_H_RES - 20);
+    disp_fill_rect(8, 271, LCD_H_RES - 16, 23, COL_DARK_BAR);
+    disp_draw_rect2(8, 271, LCD_H_RES - 16, 23, COL_INK);
+    disp_draw_utf8(16, 274, hint, COL_WHITE_TXT, LCD_H_RES - 32);
+}
+
+// Storage & Memory Strip (y = 54..86)
+static void draw_storage_bar(void) {
+    disp_draw_card(8, 54, LCD_H_RES - 16, 32, COL_CARD_BG, false);
+
+    if (sd_is_mounted() && s_sd_space_ok && s_sd_total > 0) {
+        char u_str[16], f_str[16], line[48];
+        format_bytes(s_sd_used, u_str, sizeof(u_str));
+        format_bytes(s_sd_free, f_str, sizeof(f_str));
+        snprintf(line, sizeof(line), "占用%s 剩余%s", u_str, f_str);
+        disp_draw_utf8(14, 57, line, COL_INK, LCD_H_RES - 28);
+
+        int pct = (int)((s_sd_used * 100ULL) / s_sd_total);
+        if (pct == 0 && s_sd_used > 0) pct = 2;
+        if (pct > 100) pct = 100;
+
+        // 8px lime storage progress bar with 2px black border
+        disp_fill_rect(14, 75, LCD_H_RES - 28, 7, COL_CREAM);
+        disp_draw_rect(14, 75, LCD_H_RES - 28, 7, COL_INK);
+        int fill_w = ((LCD_H_RES - 32) * pct) / 100;
+        if (fill_w > 0) {
+            disp_fill_rect(16, 77, fill_w, 3, COL_LIME);
+        }
+    } else if (!sd_is_mounted()) {
+        const char *st = (sd_get_status() == SD_STATUS_BAD_FS) ? "内存卡格式不支持" : "未检测到内存卡";
+        disp_draw_utf8(14, 62, st, COL_RED_ALERT, LCD_H_RES - 28);
+    } else {
+        uint32_t free_kb = (uint32_t)(esp_get_free_heap_size() / 1024);
+        char line[48];
+        snprintf(line, sizeof(line), "空闲内存 %luKB", (unsigned long)free_kb);
+        disp_draw_utf8(14, 62, line, COL_INK, LCD_H_RES - 28);
+    }
 }
 
 static void render_menu(int sel, int scroll) {
-    disp_clear(COL_BG);
-
-    char sub[96];
-    if (!sd_is_mounted()) {
-        if (sd_get_status() == SD_STATUS_BAD_FS) {
-            snprintf(sub, sizeof(sub), "内存卡格式不支持");
-        } else {
-            snprintf(sub, sizeof(sub), "未检测到内存卡");
-        }
-    } else if (s_active_os[0]) {
-        snprintf(sub, sizeof(sub), "当前系统：%.40s", s_active_os);
-    } else {
-        snprintf(sub, sizeof(sub), "已识别内存卡，共 %d 个系统", s_os_count);
-    }
-    draw_header("口袋多系统启动器", sub);
-
-    const int list_y = 72;
-    const int row_h = 38;
-    const int visible_rows = 5;
-    int total = total_menu_items();
+    disp_clear_grid();
+    draw_header("魔盒启动器");
+    draw_storage_bar();
 
     if (!sd_is_mounted()) {
         bool bad_fs = (sd_get_status() == SD_STATUS_BAD_FS);
-        disp_fill_rect(10, 78, LCD_H_RES - 20, 114, COL_CARD);
-        disp_draw_rect(10, 78, LCD_H_RES - 20, 114, bad_fs ? COL_YELLOW : COL_RED);
+        disp_draw_card(8, 94, LCD_H_RES - 16, 114, COL_CARD_BG, true);
+        disp_fill_rect(10, 96, 6, 110, bad_fs ? COL_YELLOW_PILL : COL_RED_ALERT);
 
         if (bad_fs) {
-            disp_draw_utf8(18, 88, "内存卡格式不支持", COL_YELLOW, LCD_H_RES - 36);
-            disp_draw_utf8(18, 112, "请格式化为 FAT32 格式", COL_WHITE, LCD_H_RES - 36);
-            disp_draw_utf8(18, 136, "将固件 .bin 放入 /OS/ 目录", COL_MUTED, LCD_H_RES - 36);
-            disp_draw_utf8(18, 162, "按 B 键重新检测", COL_ACCENT, LCD_H_RES - 36);
+            disp_draw_utf8(22, 104, "内存卡格式不支持", COL_RED_ALERT, LCD_H_RES - 36);
+            disp_draw_utf8(22, 128, "请格式化为 FAT32 格式", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 152, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 178, "按 B 键重新检测", COL_INK, LCD_H_RES - 36);
         } else {
-            disp_draw_utf8(18, 88, "未检测到内存卡", COL_RED, LCD_H_RES - 36);
-            disp_draw_utf8(18, 112, "请插入 FAT32 格式内存卡", COL_WHITE, LCD_H_RES - 36);
-            disp_draw_utf8(18, 136, "将固件 .bin 放入 /OS/ 目录", COL_MUTED, LCD_H_RES - 36);
-            disp_draw_utf8(18, 162, "插卡后按 B 键刷新", COL_YELLOW, LCD_H_RES - 36);
+            disp_draw_utf8(22, 104, "未检测到内存卡", COL_RED_ALERT, LCD_H_RES - 36);
+            disp_draw_utf8(22, 128, "请插入 FAT32 格式内存卡", COL_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 152, "将固件 .bin 放入 /OS/ 目录", COL_MUTED_INK, LCD_H_RES - 36);
+            disp_draw_utf8(22, 178, "插卡后按 B 键刷新", COL_INK, LCD_H_RES - 36);
         }
 
-        disp_fill_rect(10, 206, LCD_H_RES - 20, 40, COL_SEL);
-        disp_draw_rect(10, 206, LCD_H_RES - 20, 40, COL_ACCENT);
-        disp_draw_utf8(22, 218, "> 启动当前系统", COL_WHITE, LCD_H_RES - 44);
+        disp_draw_card(8, 220, LCD_H_RES - 16, 40, COL_LIME, true);
+        disp_draw_utf8(20, 232, "> 启动当前系统", COL_INK, LCD_H_RES - 40);
 
-        draw_footer("按压确认启动  B键刷新");
+        draw_footer("OK启动  B刷新");
         disp_flush();
         return;
     }
 
-    if (s_os_count == 0) {
-        disp_fill_rect(10, 60, LCD_H_RES - 20, 66, COL_CARD);
-        disp_draw_rect(10, 60, LCD_H_RES - 20, 66, COL_YELLOW);
-        disp_draw_utf8(18, 68, "目录 /OS/ 下暂无 .bin 固件", COL_YELLOW, LCD_H_RES - 36);
-        disp_draw_utf8(18, 94, "请复制 ESP32-S3 固件到 /OS/", COL_MUTED, LCD_H_RES - 36);
-    }
+    const int list_y = 92;
+    const int row_h = 39;
+    const int row_gap = 5;
+    const int visible_rows = 4;
+    int total = total_menu_items();
 
-    int start_y = (s_os_count == 0) ? 136 : list_y;
-    int max_vis = (s_os_count == 0) ? 3 : visible_rows;
+    int card_w = (total > visible_rows) ? (LCD_H_RES - 22) : (LCD_H_RES - 16);
 
-    for (int i = 0; i < max_vis && (scroll + i) < total; i++) {
+    for (int i = 0; i < visible_rows && (scroll + i) < total; i++) {
         int idx = scroll + i;
-        int y = start_y + i * (row_h + 5);
+        int y = list_y + i * (row_h + row_gap);
         bool is_sel = (idx == sel);
 
-        disp_fill_rect(8, y, LCD_H_RES - 16, row_h, is_sel ? COL_SEL : COL_CARD);
-        disp_draw_rect(8, y, LCD_H_RES - 16, row_h, is_sel ? COL_ACCENT : COL_BORDER);
+        disp_draw_card(8, y, card_w, row_h, is_sel ? COL_LIME : COL_CARD_BG, true);
+        // Left cartridge spine accent
+        disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_DARK_BAR);
 
         if (idx < s_os_count) {
             bool is_active = (s_active_os[0] && strcasecmp(s_os_list[idx].name, s_active_os) == 0);
-            char sz[24];
+            char sz[20];
             format_size(s_os_list[idx].size_bytes, sz, sizeof(sz));
 
-            disp_draw_utf8(14, y + 3, s_os_list[idx].name, COL_WHITE, LCD_H_RES - 28);
-            char info[64];
+            // Strip ".bin" for cleaner display name
+            char disp_name[MAX_OS_NAME];
+            snprintf(disp_name, sizeof(disp_name), "%s", s_os_list[idx].name);
+            size_t nlen = strlen(disp_name);
+            if (nlen > 4 && strcasecmp(disp_name + nlen - 4, ".bin") == 0) {
+                disp_name[nlen - 4] = '\0';
+            }
+
+            disp_draw_utf8(20, y + 4, disp_name, COL_INK, card_w - 36);
+            disp_draw_text(20, y + 24, sz, is_sel ? COL_INK : COL_MUTED_INK, 1, 1);
+
             if (is_active) {
-                snprintf(info, sizeof(info), "%s  [当前使用]", sz);
-                disp_draw_utf8(14, y + 20, info, is_sel ? COL_YELLOW : COL_GREEN, LCD_H_RES - 28);
-            } else {
-                snprintf(info, sizeof(info), "大小：%s", sz);
-                disp_draw_utf8(14, y + 20, info, is_sel ? COL_WHITE : COL_MUTED, LCD_H_RES - 28);
+                // Bright green active OS dot on right (like Image 2)
+                disp_draw_dot(8 + card_w - 14, y + row_h / 2, 5, COL_ACTIVE_DOT, COL_INK);
+            } else if (is_sel) {
+                // Small selection indicator block
+                disp_fill_rect(8 + card_w - 14, y + row_h / 2 - 3, 6, 6, COL_INK);
             }
         } else if (idx == s_os_count) {
-            disp_draw_utf8(16, y + 11, "[+] 备份当前系统到内存卡", COL_YELLOW, LCD_H_RES - 32);
+            // + 安装新玩法
+            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_LIME_DARK);
+            disp_draw_utf8(20, y + 11, "+ 安装新玩法", COL_INK, card_w - 28);
+        } else if (idx == s_os_count + 1) {
+            // 安装历史
+            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_YELLOW_PILL);
+            disp_draw_utf8(20, y + 11, "安装历史", COL_INK, card_w - 28);
         } else {
-            disp_draw_utf8(16, y + 11, "[>] 启动当前系统（退出）", COL_GREEN, LCD_H_RES - 32);
+            // 本机信息
+            disp_fill_rect(10, y + 2, 5, row_h - 4, is_sel ? COL_INK : COL_MUTED_INK);
+            disp_draw_utf8(20, y + 11, "本机信息", COL_INK, card_w - 28);
         }
     }
 
-    draw_footer("旋钮选择 按压确认 B刷新");
+    // Minimalist scrollbar on right edge if more than 4 items
+    if (total > visible_rows) {
+        int track_y = list_y;
+        int track_h = visible_rows * row_h + (visible_rows - 1) * row_gap;
+        disp_fill_rect(LCD_H_RES - 9, track_y, 3, track_h, COL_SHADOW);
+        int thumb_h = (track_h * visible_rows) / total;
+        if (thumb_h < 18) thumb_h = 18;
+        int max_scroll = total - visible_rows;
+        int thumb_y = track_y + ((track_h - thumb_h) * scroll) / (max_scroll > 0 ? max_scroll : 1);
+        disp_fill_rect(LCD_H_RES - 10, thumb_y, 5, thumb_h, COL_INK);
+    }
+
+    draw_footer("OK启动  长按OK删除");
     disp_flush();
 }
 
-// Returns: 0 = cancel/back, 1 = switch & boot, 2 = delete
-static int os_action_dialog(const char *os_name, const char *size_str) {
-    int choice = 0; // 0: switch, 1: delete, 2: back
-    const char *labels[3] = {
-        "切换并启动此系统",
-        "删除此系统镜像",
-        "返回列表"
-    };
-    const uint16_t colors[3] = { COL_GREEN, COL_RED, COL_MUTED };
-
+static bool confirm_dialog(const char *title, const char *line1, const char *line2, bool danger) {
+    bool pick_yes = !danger; // default to Cancel for destructive delete!
     while (1) {
-        disp_clear(COL_BG);
-        draw_header("操作菜单", os_name);
+        disp_clear_grid();
+        draw_header("确认操作");
 
-        disp_draw_utf8(14, 72, size_str, COL_MUTED, LCD_H_RES - 28);
+        disp_draw_card(8, 62, LCD_H_RES - 16, 186, COL_CARD_BG, true);
+        disp_fill_rect(10, 64, LCD_H_RES - 20, 26, danger ? COL_RED_ALERT : COL_DARK_BAR);
+        disp_draw_utf8(18, 69, title, COL_WHITE_TXT, LCD_H_RES - 36);
 
-        for (int i = 0; i < 3; i++) {
-            int y = 98 + i * 48;
-            bool is_sel = (i == choice);
-            disp_fill_rect(12, y, LCD_H_RES - 24, 40, is_sel ? COL_SEL : COL_CARD);
-            disp_draw_rect(12, y, LCD_H_RES - 24, 40, is_sel ? COL_WHITE : COL_BORDER);
-            if (is_sel) disp_draw_rect(13, y + 1, LCD_H_RES - 26, 38, COL_WHITE);
-            disp_draw_utf8(22, y + 12, labels[i], is_sel ? COL_WHITE : colors[i], LCD_H_RES - 44);
-        }
-
-        draw_footer("旋钮选择 按压确认 A返回");
-        disp_flush();
-
-        while (1) {
-            input_event_t ev = input_poll(100);
-            if (ev == INPUT_UP) {
-                choice = (choice > 0) ? (choice - 1) : 2;
-                break;
-            }
-            if (ev == INPUT_DOWN) {
-                choice = (choice + 1) % 3;
-                break;
-            }
-            if (ev == INPUT_BACK) return 0;
-            if (ev == INPUT_OK) {
-                if (choice == 0) return 1;
-                if (choice == 1) return 2;
-                return 0;
-            }
-        }
-    }
-}
-
-static bool confirm_dialog(const char *title, const char *line1, const char *line2) {
-    bool pick_yes = true;
-    while (1) {
-        disp_clear(COL_BG);
-        draw_header("口袋多系统启动器", "确认操作");
-
-        disp_fill_rect(10, 76, LCD_H_RES - 20, 158, COL_CARD);
-        disp_draw_rect(10, 76, LCD_H_RES - 20, 158, COL_ACCENT);
-
-        disp_draw_utf8(18, 90, title, COL_YELLOW, LCD_H_RES - 36);
-        disp_draw_utf8(18, 120, line1, COL_WHITE, LCD_H_RES - 36);
-        disp_draw_utf8(18, 146, line2, COL_MUTED, LCD_H_RES - 36);
+        disp_draw_utf8(18, 104, line1, COL_INK, LCD_H_RES - 36);
+        disp_draw_utf8(18, 130, line2, COL_MUTED_INK, LCD_H_RES - 36);
 
         // Yes button
-        disp_fill_rect(18, 184, 94, 36, pick_yes ? COL_GREEN : COL_BG);
-        disp_draw_rect(18, 184, 94, 36, pick_yes ? COL_WHITE : COL_BORDER);
-        if (pick_yes) disp_draw_rect(19, 185, 92, 34, COL_WHITE);
-        disp_draw_utf8(46, 194, "确认", pick_yes ? COL_BG : COL_MUTED, 80);
+        uint16_t yes_bg = pick_yes ? (danger ? COL_RED_ALERT : COL_LIME) : COL_CREAM;
+        disp_draw_card(18, 184, 94, 42, yes_bg, pick_yes);
+        disp_draw_utf8(46, 197, "确认", (pick_yes && danger) ? COL_WHITE_TXT : COL_INK, 80);
 
         // No button
-        disp_fill_rect(128, 184, 94, 36, !pick_yes ? COL_RED : COL_BG);
-        disp_draw_rect(128, 184, 94, 36, !pick_yes ? COL_WHITE : COL_BORDER);
-        if (!pick_yes) disp_draw_rect(129, 185, 92, 34, COL_WHITE);
-        disp_draw_utf8(156, 194, "取消", !pick_yes ? COL_WHITE : COL_MUTED, 80);
+        uint16_t no_bg = !pick_yes ? COL_YELLOW_PILL : COL_CREAM;
+        disp_draw_card(128, 184, 94, 42, no_bg, !pick_yes);
+        disp_draw_utf8(156, 197, "取消", COL_INK, 80);
 
-        draw_footer("旋钮选择 按压确认 A取消");
+        draw_footer("旋钮选择  按压确认  A取消");
         disp_flush();
 
         while (1) {
@@ -239,39 +283,36 @@ static bool confirm_dialog(const char *title, const char *line1, const char *lin
     }
 }
 
-static char s_prog_title[64] = {0};
-
 static void on_flash_progress(const char *stage, int percent) {
-    disp_clear(COL_BG);
-    draw_header("口袋多系统启动器", s_prog_title);
+    disp_clear_grid();
+    draw_header(s_prog_title[0] ? s_prog_title : "魔盒启动器");
 
-    disp_fill_rect(10, 82, LCD_H_RES - 20, 140, COL_CARD);
-    disp_draw_rect(10, 82, LCD_H_RES - 20, 140, COL_BORDER);
-
-    disp_draw_utf8(18, 98, stage, COL_WHITE, LCD_H_RES - 36);
-    disp_draw_progress(18, 128, LCD_H_RES - 36, 26, percent, COL_ACCENT);
+    disp_draw_card(8, 72, LCD_H_RES - 16, 162, COL_CARD_BG, true);
+    disp_draw_utf8(18, 92, stage, COL_INK, LCD_H_RES - 36);
+    disp_draw_progress(18, 126, LCD_H_RES - 36, 28, percent, COL_LIME);
 
     char pct_str[16];
     snprintf(pct_str, sizeof(pct_str), "%d%%", percent);
-    disp_draw_text(98, 170, pct_str, COL_YELLOW, 2, 2);
+    int tx = (LCD_H_RES - (int)strlen(pct_str) * 16) / 2;
+    disp_draw_text(tx, 174, pct_str, COL_INK, 2, 2);
 
     draw_footer("请勿断电或拔卡！");
     disp_flush();
 }
 
-static void show_message(const char *title, const char *msg, uint16_t color) {
-    disp_clear(COL_BG);
-    draw_header("口袋多系统启动器", title);
-    disp_fill_rect(10, 88, LCD_H_RES - 20, 120, COL_CARD);
-    disp_draw_rect(10, 88, LCD_H_RES - 20, 120, color);
-    disp_draw_utf8(18, 114, msg, color, LCD_H_RES - 36);
-    disp_draw_utf8(18, 162, "按任意键返回...", COL_MUTED, LCD_H_RES - 36);
+static void show_message(const char *title, const char *msg, uint16_t accent_col) {
+    disp_clear_grid();
+    draw_header(title);
+    disp_draw_card(8, 76, LCD_H_RES - 16, 148, COL_CARD_BG, true);
+    disp_fill_rect(10, 78, LCD_H_RES - 20, 8, accent_col);
+    disp_draw_utf8(18, 108, msg, COL_INK, LCD_H_RES - 36);
+    disp_draw_utf8(18, 162, "按任意键返回...", COL_MUTED_INK, LCD_H_RES - 36);
     draw_footer("按 确认 / A / B 继续");
     disp_flush();
 
     while (1) {
         input_event_t ev = input_poll(100);
-        if (ev == INPUT_OK || ev == INPUT_BACK || ev == INPUT_ALT) break;
+        if (ev == INPUT_OK || ev == INPUT_OK_LONG || ev == INPUT_BACK || ev == INPUT_ALT) break;
     }
 }
 
@@ -280,16 +321,236 @@ static void reload_sd(void) {
     if (sd_mount() == ESP_OK) {
         s_os_count = sd_scan_os_list(s_os_list, MAX_OS_ITEMS);
         sd_read_active_os(s_active_os, sizeof(s_active_os));
+        s_sd_space_ok = sd_get_space_info(&s_sd_used, &s_sd_free, &s_sd_total);
     } else {
         s_os_count = 0;
         s_active_os[0] = '\0';
+        s_sd_space_ok = false;
+    }
+}
+
+static void do_switch_os(const char *os_name, uint32_t size_bytes) {
+    char sz[24], info[64];
+    format_size(size_bytes, sz, sizeof(sz));
+    snprintf(info, sizeof(info), "大小：%s", sz);
+    if (!confirm_dialog("确认切换到此系统？", os_name, info, false)) {
+        return;
+    }
+    snprintf(s_prog_title, sizeof(s_prog_title), "正在切换系统");
+    char err_msg[96] = {0};
+    esp_err_t err = flasher_switch_os(os_name, s_active_os, on_flash_progress, err_msg, sizeof(err_msg));
+    if (err == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(600));
+        sd_unmount();
+        esp_restart();
+    } else {
+        show_message("写入失败", err_msg, COL_RED_ALERT);
+    }
+}
+
+// Screen: + 安装新玩法 (USB waiting + backup current OS)
+static void screen_install_new(void) {
+    while (1) {
+        if (s_usb_prog_dirty) {
+            s_usb_prog_dirty = false;
+            snprintf(s_prog_title, sizeof(s_prog_title), "USB 传输");
+            on_flash_progress(s_usb_prog_stage, s_usb_prog_pct);
+            continue;
+        }
+        if (s_need_reload && !usb_sync_is_busy()) {
+            s_need_reload = false;
+            reload_sd();
+            return;
+        }
+
+        disp_clear_grid();
+        draw_header("安装新玩法");
+
+        disp_draw_card(8, 60, LCD_H_RES - 16, 126, COL_CARD_BG, true);
+        disp_fill_rect(10, 62, LCD_H_RES - 20, 24, COL_LIME);
+        disp_draw_text(18, 70, "USB PUSH READY", COL_INK, 1, 1);
+
+        disp_draw_utf8(18, 98, "等待电脑通过 USB 推送", COL_INK, LCD_H_RES - 36);
+        disp_draw_utf8(18, 122, "连接数据线后运行推送工具", COL_MUTED_INK, LCD_H_RES - 36);
+        disp_draw_text(18, 152, "push_os_usb.py", COL_INK, 1, 1);
+
+        disp_draw_card(8, 204, LCD_H_RES - 16, 46, COL_YELLOW_PILL, true);
+        disp_draw_utf8(20, 219, "[OK] 备份当前系统到内存卡", COL_INK, LCD_H_RES - 36);
+
+        draw_footer("OK备份当前  A返回");
+        disp_flush();
+
+        while (1) {
+            if (s_usb_prog_dirty || (s_need_reload && !usb_sync_is_busy())) {
+                break;
+            }
+            input_event_t ev = input_poll(80);
+            if (usb_sync_is_busy()) continue;
+            if (ev == INPUT_BACK) return;
+            if (ev == INPUT_OK) {
+                if (confirm_dialog("确认备份当前系统？", "将保存到 /OS/backup_ota0.bin", "不会修改内部固件", false)) {
+                    snprintf(s_prog_title, sizeof(s_prog_title), "正在备份系统");
+                    char err_msg[96] = {0};
+                    esp_err_t err = flasher_backup_current_os("backup_ota0.bin", on_flash_progress, err_msg, sizeof(err_msg));
+                    if (err == ESP_OK) {
+                        show_message("备份成功", "已保存 backup_ota0.bin", COL_LIME);
+                        reload_sd();
+                    } else {
+                        show_message("备份失败", err_msg, COL_RED_ALERT);
+                    }
+                }
+                break;
+            }
+        }
+    }
+}
+
+// Screen: 安装历史
+static void screen_history(void) {
+    history_entry_t hist[MAX_HISTORY_ITEMS];
+    int count = sd_history_load(hist, MAX_HISTORY_ITEMS);
+    int sel = 0;
+    int scroll = 0;
+    const int vis = 4;
+
+    while (1) {
+        disp_clear_grid();
+        draw_header("安装历史");
+
+        if (count == 0) {
+            disp_draw_card(8, 76, LCD_H_RES - 16, 120, COL_CARD_BG, true);
+            disp_draw_utf8(24, 108, "暂无历史记录", COL_INK, LCD_H_RES - 48);
+            disp_draw_utf8(24, 140, "切换或安装后自动记录", COL_MUTED_INK, LCD_H_RES - 48);
+            draw_footer("A返回");
+            disp_flush();
+        } else {
+            for (int i = 0; i < vis && (scroll + i) < count; i++) {
+                int idx = scroll + i;
+                int y = 60 + i * 50;
+                bool is_sel = (idx == sel);
+                disp_draw_card(8, y, LCD_H_RES - 16, 44, is_sel ? COL_LIME : COL_CARD_BG, true);
+
+                bool is_usb = (strcasecmp(hist[idx].action, "USB") == 0);
+                disp_fill_rect(14, y + 6, 38, 18, is_usb ? COL_YELLOW_PILL : COL_DARK_BAR);
+                disp_draw_utf8(17, y + 7, is_usb ? "推送" : "启动", is_usb ? COL_INK : COL_WHITE_TXT, 34);
+
+                disp_draw_utf8(58, y + 13, hist[idx].name, COL_INK, LCD_H_RES - 74);
+            }
+            draw_footer("OK启动  A返回");
+            disp_flush();
+        }
+
+        while (1) {
+            input_event_t ev = input_poll(100);
+            if (ev == INPUT_BACK) return;
+            if (count == 0) {
+                if (ev == INPUT_OK) return;
+                continue;
+            }
+            if (ev == INPUT_UP) {
+                sel = (sel > 0) ? (sel - 1) : (count - 1);
+                break;
+            }
+            if (ev == INPUT_DOWN) {
+                sel = (sel + 1) % count;
+                break;
+            }
+            if (ev == INPUT_OK) {
+                char path[256];
+                snprintf(path, sizeof(path), "%s/%.95s", OS_DIR_PATH, hist[sel].name);
+                struct stat st;
+                if (stat(path, &st) == 0 && st.st_size > 4096) {
+                    do_switch_os(hist[sel].name, (uint32_t)st.st_size);
+                } else {
+                    show_message("写入失败", "文件不存在或已删除", COL_RED_ALERT);
+                }
+                break;
+            }
+        }
+        if (sel < scroll) scroll = sel;
+        if (sel >= scroll + vis) scroll = sel - vis + 1;
+    }
+}
+
+// Screen: 本机信息 (Battery + Flash/PSRAM/Heap + TF space + Quick Boot)
+static void screen_device_info(void) {
+    battery_read(&s_bat);
+
+    while (1) {
+        disp_clear_grid();
+        draw_header("本机信息");
+
+        // Card 1: Battery
+        disp_draw_card(8, 56, LCD_H_RES - 16, 48, COL_CARD_BG, true);
+        disp_fill_rect(10, 58, 5, 44, COL_YELLOW_PILL);
+        disp_draw_utf8(20, 61, "电池电量", COL_MUTED_INK, 100);
+        char b_line[48];
+        if (s_bat.valid) {
+            snprintf(b_line, sizeof(b_line), "%d%%  %.2fV %s",
+                     s_bat.percent, s_bat.voltage_mv / 1000.0,
+                     s_bat.charging ? "充电中" : "电池供电");
+        } else {
+            snprintf(b_line, sizeof(b_line), "未接电池 (USB)");
+        }
+        disp_draw_utf8(20, 81, b_line, COL_INK, LCD_H_RES - 34);
+
+        // Card 2: Memory (Flash / PSRAM / Heap)
+        disp_draw_card(8, 110, LCD_H_RES - 16, 52, COL_CARD_BG, true);
+        disp_fill_rect(10, 112, 5, 48, COL_LIME);
+        disp_draw_utf8(20, 115, "内存信息", COL_MUTED_INK, 100);
+        disp_draw_text(102, 119, "16M Flash/8M RAM", COL_INK, 1, 1);
+        uint32_t free_heap = (uint32_t)(esp_get_free_heap_size() / 1024);
+        uint32_t free_psram = (uint32_t)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+        char m_line[48];
+        snprintf(m_line, sizeof(m_line), "Heap:%luK  PSRAM:%luK",
+                 (unsigned long)free_heap, (unsigned long)free_psram);
+        disp_draw_text(20, 141, m_line, COL_INK, 1, 1);
+
+        // Card 3: TF Card Storage
+        disp_draw_card(8, 168, LCD_H_RES - 16, 46, COL_CARD_BG, true);
+        disp_fill_rect(10, 170, 5, 42, COL_DARK_BAR);
+        disp_draw_utf8(20, 173, "存储空间", COL_MUTED_INK, 100);
+        char s_line[48];
+        if (sd_is_mounted() && s_sd_space_ok) {
+            char u_str[16], t_str[16];
+            format_bytes(s_sd_used, u_str, sizeof(u_str));
+            format_bytes(s_sd_total, t_str, sizeof(t_str));
+            snprintf(s_line, sizeof(s_line), "TF %s / %s", u_str, t_str);
+        } else {
+            snprintf(s_line, sizeof(s_line), "未检测到内存卡");
+        }
+        disp_draw_utf8(20, 193, s_line, COL_INK, LCD_H_RES - 34);
+
+        // Quick Boot Current OS button
+        disp_draw_card(8, 222, LCD_H_RES - 16, 40, COL_LIME, true);
+        disp_draw_utf8(20, 234, "> 启动当前系统（退出）", COL_INK, LCD_H_RES - 36);
+
+        draw_footer("OK启动当前  A返回");
+        disp_flush();
+
+        while (1) {
+            input_event_t ev = input_poll(100);
+            if (ev == INPUT_BACK) return;
+            if (ev == INPUT_OK) {
+                if (confirm_dialog("确认退出启动器？", "将直接启动当前系统", "不会修改内部固件", false)) {
+                    flasher_boot_current_os();
+                }
+                break;
+            }
+            if (ev == INPUT_ALT) {
+                battery_read(&s_bat);
+                break;
+            }
+        }
     }
 }
 
 void app_main(void) {
-    ESP_LOGI(TAG, "Pocket MultiBoot Launcher starting...");
+    ESP_LOGI(TAG, "TOY OS / Magic Box Launcher starting...");
 
     ESP_ERROR_CHECK(disp_init());
+    battery_init();
+    battery_read(&s_bat);
     input_init();
     input_wait_release_all();
 
@@ -298,7 +559,8 @@ void app_main(void) {
 
     int sel = 0;
     int scroll = 0;
-    const int visible_rows = 5;
+    const int visible_rows = 4;
+    int64_t last_bat_us = esp_timer_get_time();
 
     render_menu(sel, scroll);
 
@@ -316,6 +578,18 @@ void app_main(void) {
             render_menu(sel, scroll);
         }
 
+        // Refresh battery every 5 seconds while idle
+        int64_t now_us = esp_timer_get_time();
+        if (!usb_sync_is_busy() && (now_us - last_bat_us) >= 5000000LL) {
+            last_bat_us = now_us;
+            battery_info_t nb;
+            battery_read(&nb);
+            if (nb.percent != s_bat.percent || nb.charging != s_bat.charging || nb.valid != s_bat.valid) {
+                s_bat = nb;
+                render_menu(sel, scroll);
+            }
+        }
+
         input_event_t ev = input_poll(50);
         if (ev == INPUT_NONE || usb_sync_is_busy()) continue;
 
@@ -326,66 +600,39 @@ void app_main(void) {
         } else if (ev == INPUT_DOWN) {
             sel = (sel + 1) % total;
         } else if (ev == INPUT_ALT) {
+            battery_read(&s_bat);
             reload_sd();
             sel = 0;
             scroll = 0;
         } else if (ev == INPUT_BACK) {
-            if (confirm_dialog("确认退出启动器？", "将直接启动当前系统", "不会修改内部固件")) {
+            if (confirm_dialog("确认退出启动器？", "将直接启动当前系统", "不会修改内部固件", false)) {
                 flasher_boot_current_os();
+            }
+        } else if (ev == INPUT_OK_LONG) {
+            // Long-press OK on an OS item -> confirm & delete!
+            if (sd_is_mounted() && sel < s_os_count) {
+                if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除", true)) {
+                    if (sd_delete_os(s_os_list[sel].name)) {
+                        show_message("删除成功", "已从内存卡删除", COL_LIME);
+                        reload_sd();
+                        sel = 0;
+                        scroll = 0;
+                    } else {
+                        show_message("删除失败", "无法删除文件", COL_RED_ALERT);
+                    }
+                }
             }
         } else if (ev == INPUT_OK) {
             if (!sd_is_mounted()) {
                 flasher_boot_current_os();
             } else if (sel < s_os_count) {
-                char sz[24];
-                format_size(s_os_list[sel].size_bytes, sz, sizeof(sz));
-                char info[64];
-                snprintf(info, sizeof(info), "大小：%s", sz);
-                int act = os_action_dialog(s_os_list[sel].name, info);
-                if (act == 1) {
-                    if (confirm_dialog("确认切换到此系统？", s_os_list[sel].name, info)) {
-                        snprintf(s_prog_title, sizeof(s_prog_title), "正在切换系统");
-                        char err_msg[96] = {0};
-                        esp_err_t err = flasher_switch_os(s_os_list[sel].name,
-                                                          s_active_os,
-                                                          on_flash_progress,
-                                                          err_msg, sizeof(err_msg));
-                        if (err == ESP_OK) {
-                            vTaskDelay(pdMS_TO_TICKS(600));
-                            sd_unmount();
-                            esp_restart();
-                        } else {
-                            show_message("写入失败", err_msg, COL_RED);
-                        }
-                    }
-                } else if (act == 2) {
-                    if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除")) {
-                        if (sd_delete_os(s_os_list[sel].name)) {
-                            show_message("删除成功", "已从内存卡删除", COL_GREEN);
-                            reload_sd();
-                            sel = 0;
-                            scroll = 0;
-                        } else {
-                            show_message("删除失败", "无法删除文件", COL_RED);
-                        }
-                    }
-                }
+                do_switch_os(s_os_list[sel].name, s_os_list[sel].size_bytes);
             } else if (sel == s_os_count) {
-                if (confirm_dialog("确认备份当前系统？", "将保存到 /OS/backup_ota0.bin", "不会修改内部固件")) {
-                    snprintf(s_prog_title, sizeof(s_prog_title), "正在备份系统");
-                    char err_msg[96] = {0};
-                    esp_err_t err = flasher_backup_current_os("backup_ota0.bin",
-                                                              on_flash_progress,
-                                                              err_msg, sizeof(err_msg));
-                    if (err == ESP_OK) {
-                        show_message("备份成功", "已保存 backup_ota0.bin", COL_GREEN);
-                        reload_sd();
-                    } else {
-                        show_message("备份失败", err_msg, COL_RED);
-                    }
-                }
+                screen_install_new();
+            } else if (sel == s_os_count + 1) {
+                screen_history();
             } else {
-                flasher_boot_current_os();
+                screen_device_info();
             }
         }
 

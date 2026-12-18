@@ -142,6 +142,7 @@ static void handle_put(const char *name, uint32_t total_size) {
     fclose(f);
 
     if (ok) {
+        sd_history_record(name, "USB");
         if (s_prog_cb) s_prog_cb("USB 传输完成", 100);
         usb_write_str("DONE\n");
     } else {

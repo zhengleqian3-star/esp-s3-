@@ -153,7 +153,7 @@ esp_err_t disp_init(void) {
     };
     ESP_ERROR_CHECK(ledc_channel_config(&ch));
 
-    disp_clear(COL_BG);
+    disp_clear_grid();
     disp_flush();
     disp_set_backlight(85);
     ESP_LOGI(TAG, "Display initialized (240x320 ST7789 + DMA bounce)");
@@ -302,11 +302,57 @@ void disp_draw_utf8(int x, int y, const char *utf8, uint16_t fg, int max_px) {
 void disp_draw_progress(int x, int y, int w, int h, int percent, uint16_t bar_col) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
-    disp_fill_rect(x, y, w, h, COL_CARD);
-    disp_draw_rect(x, y, w, h, COL_BORDER);
-    int inner_w = ((w - 4) * percent) / 100;
+    disp_fill_rect(x, y, w, h, COL_CARD_BG);
+    disp_draw_rect2(x, y, w, h, COL_INK);
+    int inner_w = ((w - 6) * percent) / 100;
     if (inner_w > 0) {
-        disp_fill_rect(x + 2, y + 2, inner_w, h - 4, bar_col);
+        disp_fill_rect(x + 3, y + 3, inner_w, h - 6, bar_col);
+    }
+}
+
+void disp_clear_grid(void) {
+    disp_clear(COL_CREAM);
+    if (!s_fb) return;
+    for (int y = 4; y < LCD_V_RES; y += 12) {
+        uint16_t *row = &s_fb[y * LCD_H_RES];
+        for (int x = 4; x < LCD_H_RES; x += 12) {
+            row[x] = COL_GRID;
+        }
+    }
+}
+
+void disp_draw_rect2(int x, int y, int w, int h, uint16_t color) {
+    disp_fill_rect(x, y, w, 2, color);
+    disp_fill_rect(x, y + h - 2, w, 2, color);
+    disp_fill_rect(x, y, 2, h, color);
+    disp_fill_rect(x + w - 2, y, 2, h, color);
+}
+
+void disp_draw_card(int x, int y, int w, int h, uint16_t fill, bool shadow) {
+    if (shadow) {
+        disp_fill_rect(x + 2, y + 2, w, h, COL_SHADOW);
+    }
+    disp_fill_rect(x, y, w, h, fill);
+    disp_draw_rect2(x, y, w, h, COL_INK);
+}
+
+void disp_draw_dot(int cx, int cy, int r, uint16_t fill, uint16_t border) {
+    if (!s_fb) return;
+    int r2 = r * r;
+    int rb2 = (r - 1) * (r - 1);
+    for (int dy = -r; dy <= r; dy++) {
+        int py = cy + dy;
+        if (py < 0 || py >= LCD_V_RES) continue;
+        for (int dx = -r; dx <= r; dx++) {
+            int px = cx + dx;
+            if (px < 0 || px >= LCD_H_RES) continue;
+            int d2 = dx * dx + dy * dy;
+            if (d2 <= rb2) {
+                s_fb[py * LCD_H_RES + px] = fill;
+            } else if (d2 <= r2) {
+                s_fb[py * LCD_H_RES + px] = border;
+            }
+        }
     }
 }
 

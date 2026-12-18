@@ -197,10 +197,11 @@ esp_err_t flasher_switch_os(const char *os_filename,
         return err;
     }
 
-    // Step 4: Restore new OS NVS & record active OS
+    // Step 4: Restore new OS NVS & record active OS + history
     if (cb) cb("正在恢复系统设置...", 98);
     restore_or_clean_nvs(os_filename, prev_os_filename);
     sd_write_active_os(os_filename);
+    sd_history_record(os_filename, "LAUNCH");
 
     if (cb) cb("切换完成，正在重启...", 100);
     return ESP_OK;

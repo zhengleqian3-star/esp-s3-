@@ -18,6 +18,10 @@
 #define PIN_AUX_OUT_3       3
 #define PIN_AUX_OUT_4       4
 
+// Battery ADC & Charging Status (verified from pocket_terminal.bin)
+#define PIN_VBAT_ADC        7    // ADC1_CHANNEL_6 (1:1 resistor divider -> Vbat = Vadc * 2)
+#define PIN_CHG_STAT        42   // Active LOW when charging
+
 // SD Card (1-bit SDMMC with internal pull-ups)
 #define PIN_SD_CLK          45
 #define PIN_SD_CMD          47
@@ -35,3 +39,4 @@
 #define OS_DIR_PATH         "/sdcard/OS"
 #define NVS_DIR_PATH        "/sdcard/OS/.nvs"
 #define ACTIVE_OS_FILE      "/sdcard/OS/.active_os"
+#define HISTORY_FILE        "/sdcard/OS/.history"

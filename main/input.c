@@ -49,10 +49,13 @@ static void input_task(void *arg) {
         btns[i].change_us = now;
     }
 
+    int64_t ok_press_us = 0;
+    bool ok_long_fired = false;
+
     while (1) {
         now = esp_timer_get_time();
 
-        // Rotary encoder scan (4 transitions per detent typical; emit every 2 or 4)
+        // Rotary encoder scan (4 transitions per detent)
         uint8_t cur_ab = read_enc_ab();
         if (cur_ab != prev_ab) {
             int8_t d = QDEC_TABLE[(prev_ab << 2) | cur_ab];
@@ -69,7 +72,7 @@ static void input_task(void *arg) {
             }
         }
 
-        // Button debounce (25 ms)
+        // Button debounce (25 ms) + OK long-press detection (750 ms)
         for (int i = 0; i < 3; i++) {
             int raw = gpio_get_level(btns[i].pin);
             if (raw != btns[i].last_raw) {
@@ -77,9 +80,33 @@ static void input_task(void *arg) {
                 btns[i].change_us = now;
             } else if (raw != btns[i].stable && (now - btns[i].change_us) >= 25000) {
                 btns[i].stable = raw;
-                if (raw == 0) { // Active LOW press
-                    xQueueSend(s_queue, &btns[i].ev, 0);
+                if (i == 0) {
+                    // OK button: short press fires on release, long press fires at 750ms while held
+                    if (raw == 0) {
+                        ok_press_us = now;
+                        ok_long_fired = false;
+                    } else {
+                        if (!ok_long_fired && ok_press_us > 0) {
+                            input_event_t ev = INPUT_OK;
+                            xQueueSend(s_queue, &ev, 0);
+                        }
+                        ok_press_us = 0;
+                        ok_long_fired = false;
+                    }
+                } else {
+                    if (raw == 0) { // Active LOW press
+                        xQueueSend(s_queue, &btns[i].ev, 0);
+                    }
                 }
+            }
+        }
+
+        // Check OK long-press while held
+        if (btns[0].stable == 0 && ok_press_us > 0 && !ok_long_fired) {
+            if ((now - ok_press_us) >= 750000) {
+                ok_long_fired = true;
+                input_event_t ev = INPUT_OK_LONG;
+                xQueueSend(s_queue, &ev, 0);
             }
         }
 

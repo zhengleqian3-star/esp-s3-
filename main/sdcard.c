@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "ff.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
 
@@ -195,4 +196,71 @@ bool sd_delete_os(const char *name) {
         remove(ACTIVE_OS_FILE);
     }
     return true;
+}
+
+bool sd_get_space_info(uint64_t *used_bytes, uint64_t *free_bytes, uint64_t *total_bytes) {
+    if (!s_card) return false;
+    FATFS *fs = NULL;
+    DWORD fre_clust = 0;
+    if (f_getfree("0:", &fre_clust, &fs) != FR_OK || !fs) {
+        return false;
+    }
+    uint64_t sec_size = 512;
+#if FF_MAX_SS != FF_MIN_SS
+    sec_size = fs->ssize;
+#endif
+    uint64_t total_sect = (uint64_t)(fs->n_fatent - 2) * (uint64_t)fs->csize;
+    uint64_t free_sect = (uint64_t)fre_clust * (uint64_t)fs->csize;
+    uint64_t tot = total_sect * sec_size;
+    uint64_t fre = free_sect * sec_size;
+    if (total_bytes) *total_bytes = tot;
+    if (free_bytes)  *free_bytes  = fre;
+    if (used_bytes)  *used_bytes  = (tot >= fre) ? (tot - fre) : 0;
+    return true;
+}
+
+int sd_history_load(history_entry_t *out_list, int max_items) {
+    if (!s_card || !out_list || max_items <= 0) return 0;
+    FILE *f = fopen(HISTORY_FILE, "r");
+    if (!f) return 0;
+
+    int count = 0;
+    char line[144];
+    while (fgets(line, sizeof(line), f) && count < max_items) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n')) {
+            line[--len] = '\0';
+        }
+        if (len == 0) continue;
+        char *bar = strchr(line, '|');
+        if (bar) {
+            *bar = '\0';
+            snprintf(out_list[count].action, sizeof(out_list[count].action), "%.15s", line);
+            snprintf(out_list[count].name, sizeof(out_list[count].name), "%.95s", bar + 1);
+        } else {
+            snprintf(out_list[count].action, sizeof(out_list[count].action), "LAUNCH");
+            snprintf(out_list[count].name, sizeof(out_list[count].name), "%.95s", line);
+        }
+        if (out_list[count].name[0]) count++;
+    }
+    fclose(f);
+    return count;
+}
+
+void sd_history_record(const char *name, const char *action) {
+    if (!s_card || !name || !name[0]) return;
+    history_entry_t old[MAX_HISTORY_ITEMS];
+    int old_cnt = sd_history_load(old, MAX_HISTORY_ITEMS);
+
+    FILE *f = fopen(HISTORY_FILE, "w");
+    if (!f) return;
+
+    fprintf(f, "%s|%s\n", (action && action[0]) ? action : "LAUNCH", name);
+    int written = 1;
+    for (int i = 0; i < old_cnt && written < MAX_HISTORY_ITEMS; i++) {
+        if (strcasecmp(old[i].name, name) == 0) continue;
+        fprintf(f, "%s|%s\n", old[i].action[0] ? old[i].action : "LAUNCH", old[i].name);
+        written++;
+    }
+    fclose(f);
 }

@@ -7,6 +7,7 @@ typedef enum {
     INPUT_UP,
     INPUT_DOWN,
     INPUT_OK,
+    INPUT_OK_LONG,
     INPUT_BACK,
     INPUT_ALT,
 } input_event_t;
