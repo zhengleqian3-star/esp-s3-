@@ -19,7 +19,7 @@
 5. 超长待机与快捷回启动器（强制）：
    - 仅长按 A 键（1.5~2 秒）主动进入零射频低功耗休眠（关闭全部 Wi-Fi/BLE/外设，A/B/OK 任意键无重启瞬时唤醒回原页面，严禁唤醒时 esp_restart()），平时保持正常状态、不自动休眠；
    - 长按 B 键（GPIO 48）超过 5 秒，屏幕提示 1 秒「正在返回魔盒启动器...」，向 Flash 0x00E6F000 写入 4 字节 "MBOO" 后调用 esp_restart() 直接自动重启进入魔盒启动器；
-6. S3 任务栈防崩：双核 Xtensa ESP32-S3 空闲任务栈 ≥ 2048 B，常规任务 ≥ 4096 B，调度/LVGL 任务 ≥ 8192~12288 B，禁止在任务栈上分配大数组。
+6. S3 任务栈与 8MB PSRAM 卸载防崩：双核 Xtensa ESP32-S3 空闲任务栈 ≥ 2048 B，主任务 ≥ 8192~16384 B，常规任务 ≥ 4096 B，调度/LVGL 任务 ≥ 8192~12288 B，禁止在任务栈上分配大数组；同时启用 Wi-Fi/BLE/TLS/LVGL/语音时必须开启 SPIRAM_MALLOC_ALWAYSINTERNAL=2048、SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y、MBEDTLS_EXTERNAL_MEM_ALLOC=y、BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y，并将非 DMA 的 LVGL/音频缓冲放到 PSRAM，杜绝内部 SRAM 碎片化导致「内存不足」。
 
 严禁覆盖设备 Bootloader（0x0）、分区表（0x8000）与魔盒启动器（0xe70000）。编译验证通过后（esp32s3，≤ 14 MB），将固件保存为 sd_card_ready/OS/xx_<名称>.bin，汇报编译结果、固件大小与未验证项；经我确认后，用 push_os_usb.py 免按键自动推送到 TF 卡并重启直接进入新固件，再抓串口开机日志确认无崩溃。
 ```
@@ -34,6 +34,6 @@
 2. 凡需联网用双二维码自动切换配网（reference/WiFi-Portal-Kit/）；
 3. 内置「TF魔盒应用」与持久化规范（开启 CONFIG_FATFS_LFN_HEAP=y，配合启动器换新卡/exFAT 不限容量自动转 FAT32 与热插卡机制；/OS/*.bin 保持纯 ASCII 文件名，点选弹二级确认菜单写 AUTOBOOT.TXT + "MBOO" 直切启动；Wi-Fi/小配置存 NVS 按去编号核心名自动独立备份，严禁依赖 Flash storage/spiffs 分区，头像/图片/大资源统一存 TF 卡 /sdcard/APPS/<系统名>/ 或 /sdcard/GAMES/<id>/）；
 4. 交互与待机框死：A 键单击向上翻 / 长按 1.5~2 秒零射频超长待机（任意键无重启瞬时唤醒回原页，平时不自动休眠）；B 键单击向下翻 / 长按 5 秒提示 1 秒写 "MBOO" 自动重启进魔盒启动器；旋钮顺时针向下翻/音量减小、逆时针向上翻/音量增加；
-5. ESP32-S3 双核任务栈留足余量（空闲栈 ≥ 2048 B，常规任务 ≥ 4096 B，禁止栈上开大数组）。
+5. ESP32-S3 双核任务栈与 8MB PSRAM 卸载：空闲栈 ≥ 2048 B，常规任务 ≥ 4096 B，禁止栈上开大数组；Wi-Fi/LWIP/TLS/BLE/非 DMA LVGL 与音频缓冲一律开启 PSRAM 卸载（ALWAYSINTERNAL=2048），避免内部 SRAM 碎片化报「内存不足」。
 关键需求不明确时先询问，其余自主完成。严禁覆盖 0x0 / 0x8000 / 0xe70000，仅交付 esp32s3 单应用固件（≤ 14 MB，放入 sd_card_ready/OS/xx_<名称>.bin），汇报测试结果与未验证项，经我确认后用 push_os_usb.py 免按键自动推送并重启直进新固件。
 ```
