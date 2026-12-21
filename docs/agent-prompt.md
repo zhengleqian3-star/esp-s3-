@@ -15,7 +15,7 @@
 1. 硬件与交互框死：按 docs/hardware-spec.md 适配 240x320 ST7789、ES8311、QMI8658A、震动马达与 TF 卡（SDMMC 1-bit）；按键与旋钮方向框死——A 键单击向上翻，B 键单击向下翻，旋钮顺时针向下翻/音量减小、逆时针向上翻/音量增加；
 2. 电量与充电（强制）：按 GPIO 7 / GPIO 42 + USB SOF 实现，使用实测校准系数 1016/1000 与全段曲线（3.28V=0% ~ 4.16V=100%）+ 放电防回弹 + RTC 软重启继承，充电时显示手机式闪电与动态绿条，拔线即消；
 3. 联网配网（凡需联网强制）：按 reference/WiFi-Portal-Kit/ 双二维码自动切换配网规范实现（先扫热点码，连上自动切 192.168.4.1 配网页码）；
-4. TF魔盒应用与持久化存储（强制）：开启 CONFIG_FATFS_LFN_HEAP=y 长文件名支持（启动器已支持换新卡/exFAT 不限容量自动转 FAT32、自动建 /OS /GAMES /APPS 目录、自动备份当前系统且 2 秒热插卡识别，老卡不误格）；固件内置名为「TF魔盒应用」的页面（浏览容量及 /OS、/GAMES、/APPS，退出自动卸载）；在 /OS/ 点选 .bin 弹出二级确认菜单「确认进入新系统？」（确认进入 / 取消返回，支持旋钮和 A/B 选择），确认后写 /sdcard/OS/AUTOBOOT.TXT + Flash 0x00E6F000="MBOO" 重启直切该固件；Wi-Fi 与小配置存标准 NVS（启动器按去编号核心名独立备份/恢复，重编号不丢数据），严禁依赖 Flash storage/spiffs 分区，头像/名片/音频/大存档一律存 TF 卡 /sdcard/APPS/<系统名>/ 或 /sdcard/GAMES/<id>/，/OS/*.bin 文件名保持纯 ASCII；
+4. TF魔盒应用与持久化存储（强制）：开启 CONFIG_FATFS_LFN_HEAP=y 长文件名支持，复用 reference/tf_fast_format/ 组件；固件内置名为「TF魔盒应用」的页面（浏览容量及 /OS、/GAMES、/APPS，退出自动卸载）；若在「TF魔盒应用」检测到非 FAT32 新卡（exFAT/未格式化/GPT），必须弹窗确认「检测到新卡，是否格式化为 FAT32？」（确认格式化 / 取消返回），确认后走 32 KB 内部 DMA 极速格式化并带进度条、自动建目录并备份当前系统（老 FAT32 卡绝不误格）；在 /OS/ 点选 .bin 弹出二级确认菜单「确认进入新系统？」（确认进入 / 取消返回，支持旋钮和 A/B 选择），确认后写 /sdcard/OS/AUTOBOOT.TXT + Flash 0x00E6F000="MBOO" 重启直切该固件；Wi-Fi 与小配置存标准 NVS（启动器按去编号核心名独立备份/恢复，重编号不丢数据），严禁依赖 Flash storage/spiffs 分区，头像/名片/音频/大存档一律存 TF 卡 /sdcard/APPS/<系统名>/ 或 /sdcard/GAMES/<id>/，/OS/*.bin 文件名保持纯 ASCII；
 5. 超长待机与快捷回启动器（强制）：
    - 仅长按 A 键（1.5~2 秒）主动进入零射频低功耗休眠（关闭全部 Wi-Fi/BLE/外设，A/B/OK 任意键无重启瞬时唤醒回原页面，严禁唤醒时 esp_restart()），平时保持正常状态、不自动休眠；
    - 长按 B 键（GPIO 48）超过 5 秒，屏幕提示 1 秒「正在返回魔盒启动器...」，向 Flash 0x00E6F000 写入 4 字节 "MBOO" 后调用 esp_restart() 直接自动重启进入魔盒启动器；
@@ -32,7 +32,7 @@
 保留已有修改，新建分支或独立目录开发。复用 Badge-5 LCD v2 硬件规范，重新设计界面（不照搬 demo，检查中文字体覆盖），并强制内置：
 1. 实测校准电量（1016/1000，3.28V~4.16V 曲线 + 防回弹 + RTC 软重启继承 + 手机式充电闪电动效）；
 2. 凡需联网用双二维码自动切换配网（reference/WiFi-Portal-Kit/）；
-3. 内置「TF魔盒应用」与持久化规范（开启 CONFIG_FATFS_LFN_HEAP=y，配合启动器换新卡/exFAT 不限容量自动转 FAT32 与热插卡机制；/OS/*.bin 保持纯 ASCII 文件名，点选弹二级确认菜单写 AUTOBOOT.TXT + "MBOO" 直切启动；Wi-Fi/小配置存 NVS 按去编号核心名自动独立备份，严禁依赖 Flash storage/spiffs 分区，头像/图片/大资源统一存 TF 卡 /sdcard/APPS/<系统名>/ 或 /sdcard/GAMES/<id>/）；
+3. 内置「TF魔盒应用」与持久化规范（开启 CONFIG_FATFS_LFN_HEAP=y，复用 reference/tf_fast_format/：在「TF魔盒应用」检测到非 FAT32 新卡时弹窗确认后走 32 KB 内部 DMA 极速转 FAT32 并带进度条、自动建目录及备份当前系统，老卡绝不误格；/OS/*.bin 保持纯 ASCII 文件名，点选弹二级确认菜单写 AUTOBOOT.TXT + "MBOO" 直切启动；Wi-Fi/小配置存 NVS 按去编号核心名自动独立备份，严禁依赖 Flash storage/spiffs 分区，头像/图片/大资源统一存 TF 卡 /sdcard/APPS/<系统名>/ 或 /sdcard/GAMES/<id>/）；
 4. 交互与待机框死：A 键单击向上翻 / 长按 1.5~2 秒零射频超长待机（任意键无重启瞬时唤醒回原页，平时不自动休眠）；B 键单击向下翻 / 长按 5 秒提示 1 秒写 "MBOO" 自动重启进魔盒启动器；旋钮顺时针向下翻/音量减小、逆时针向上翻/音量增加；
 5. ESP32-S3 双核任务栈与 8MB PSRAM 卸载：空闲栈 ≥ 2048 B，常规任务 ≥ 4096 B，禁止栈上开大数组；Wi-Fi/LWIP/TLS/BLE/非 DMA LVGL 与音频缓冲一律开启 PSRAM 卸载（ALWAYSINTERNAL=2048），避免内部 SRAM 碎片化报「内存不足」。
 关键需求不明确时先询问，其余自主完成。严禁覆盖 0x0 / 0x8000 / 0xe70000，仅交付 esp32s3 单应用固件（≤ 14 MB，放入 sd_card_ready/OS/xx_<名称>.bin），汇报测试结果与未验证项，经我确认后用 push_os_usb.py 免按键自动推送并重启直进新固件。
