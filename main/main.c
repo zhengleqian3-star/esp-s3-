@@ -192,6 +192,39 @@ static void draw_storage_bar(void) {
     disp_draw_utf8(14, 80, mem_line, COL_MUTED_INK, LCD_H_RES - 28);
 }
 
+static void format_os_display_name(const char *filename, char *out, size_t out_len) {
+    if (!filename || !out || out_len == 0) return;
+    char base[MAX_OS_NAME];
+    snprintf(base, sizeof(base), "%s", filename);
+    size_t nlen = strlen(base);
+    if (nlen > 4 && strcasecmp(base + nlen - 4, ".bin") == 0) {
+        base[nlen - 4] = '\0';
+    }
+    char prefix[8] = {0};
+    const char *core = base;
+    if (base[0] >= '0' && base[0] <= '9' &&
+        base[1] >= '0' && base[1] <= '9' &&
+        base[2] == '_') {
+        snprintf(prefix, sizeof(prefix), "%c%c ", base[0], base[1]);
+        core = base + 3;
+    }
+    const char *cn = NULL;
+    if (strcasecmp(core, "PassportOS") == 0 || strcasecmp(core, "passport-os") == 0) {
+        cn = "AI护照多宝箱";
+    } else if (strcasecmp(core, "BadgeTV") == 0) {
+        cn = "直播电视";
+    } else if (strcasecmp(core, "PassportAIO") == 0 || strcasecmp(core, "AIPassport") == 0) {
+        cn = "工作工具箱";
+    } else if (strcasecmp(core, "BuddyRadar") == 0 || strcasecmp(core, "buddyrradar") == 0) {
+        cn = "对讲机";
+    }
+    if (cn) {
+        snprintf(out, out_len, "%s%s", prefix, cn);
+    } else {
+        snprintf(out, out_len, "%s", base);
+    }
+}
+
 static void render_menu(int sel, int scroll) {
     disp_clear_grid();
     draw_header("魔盒启动器");
@@ -245,13 +278,8 @@ static void render_menu(int sel, int scroll) {
             char sz[20];
             format_size(s_os_list[idx].size_bytes, sz, sizeof(sz));
 
-            // Strip ".bin" for cleaner display name
             char disp_name[MAX_OS_NAME];
-            snprintf(disp_name, sizeof(disp_name), "%s", s_os_list[idx].name);
-            size_t nlen = strlen(disp_name);
-            if (nlen > 4 && strcasecmp(disp_name + nlen - 4, ".bin") == 0) {
-                disp_name[nlen - 4] = '\0';
-            }
+            format_os_display_name(s_os_list[idx].name, disp_name, sizeof(disp_name));
 
             disp_draw_utf8(20, y + 4, disp_name, COL_INK, card_w - (is_fav ? 50 : 36));
             disp_draw_text(20, y + 24, sz, is_sel ? COL_INK : COL_MUTED_INK, 1, 1);
@@ -461,7 +489,9 @@ static int os_manage_dialog(const char *os_name, bool is_fav) {
         draw_header("操作菜单");
 
         disp_draw_card(8, 56, LCD_H_RES - 16, 32, COL_DARK_BAR, false);
-        disp_draw_utf8(16, 64, os_name, COL_WHITE_TXT, LCD_H_RES - 32);
+        char os_disp[MAX_OS_NAME];
+        format_os_display_name(os_name, os_disp, sizeof(os_disp));
+        disp_draw_utf8(16, 64, os_disp, COL_WHITE_TXT, LCD_H_RES - 32);
 
         for (int i = 0; i < 3; i++) {
             int y = 98 + i * 52;
@@ -544,11 +574,7 @@ static void screen_favorites(void) {
                 disp_fill_rect(10, y + 2, 5, 40, is_sel ? COL_INK : COL_YELLOW_PILL);
 
                 char disp_name[MAX_OS_NAME];
-                snprintf(disp_name, sizeof(disp_name), "%s", s_os_list[k].name);
-                size_t nlen = strlen(disp_name);
-                if (nlen > 4 && strcasecmp(disp_name + nlen - 4, ".bin") == 0) {
-                    disp_name[nlen - 4] = '\0';
-                }
+                format_os_display_name(s_os_list[k].name, disp_name, sizeof(disp_name));
                 char sz[20];
                 format_size(s_os_list[k].size_bytes, sz, sizeof(sz));
 
@@ -610,10 +636,11 @@ static void do_switch_os_now(const char *os_name) {
 }
 
 static void do_switch_os(const char *os_name, uint32_t size_bytes) {
-    char sz[24], info[64];
+    char sz[24], info[64], os_disp[MAX_OS_NAME];
     format_size(size_bytes, sz, sizeof(sz));
+    format_os_display_name(os_name, os_disp, sizeof(os_disp));
     snprintf(info, sizeof(info), "大小：%s", sz);
-    if (!confirm_dialog("确认切换到此系统？", os_name, info, false)) {
+    if (!confirm_dialog("确认切换到此系统？", os_disp, info, false)) {
         return;
     }
     do_switch_os_now(os_name);
@@ -717,7 +744,9 @@ static void screen_history(void) {
                 disp_fill_rect(14, y + 6, 38, 18, is_usb ? COL_YELLOW_PILL : COL_DARK_BAR);
                 disp_draw_utf8(17, y + 7, is_usb ? "推送" : "启动", is_usb ? COL_INK : COL_WHITE_TXT, 34);
 
-                disp_draw_utf8(58, y + 13, hist[idx].name, COL_INK, LCD_H_RES - 74);
+                char h_disp[MAX_OS_NAME];
+                format_os_display_name(hist[idx].name, h_disp, sizeof(h_disp));
+                disp_draw_utf8(58, y + 13, h_disp, COL_INK, LCD_H_RES - 74);
             }
             draw_footer("OK启动  A返回");
             disp_flush();
@@ -956,7 +985,9 @@ void app_main(void) {
                     show_message("常用魔盒", added ? "已加入常用魔盒" : "已移出常用魔盒",
                                  added ? COL_LIME : COL_YELLOW_PILL);
                 } else if (act == 2) {
-                    if (confirm_dialog("确认删除此系统？", s_os_list[sel].name, "将从内存卡永久删除", true)) {
+                    char del_disp[MAX_OS_NAME];
+                    format_os_display_name(s_os_list[sel].name, del_disp, sizeof(del_disp));
+                    if (confirm_dialog("确认删除此系统？", del_disp, "将从内存卡永久删除", true)) {
                         if (sd_delete_os(s_os_list[sel].name)) {
                             show_message("删除成功", "已从内存卡删除", COL_LIME);
                             reload_sd(false);
