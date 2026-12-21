@@ -46,7 +46,7 @@
    - 通过多系统启动器切换或 USB 刷入/推送新固件完成后，必须自动切换启动分区到 `ota_0` 并执行 `esp_restart()`，直接进入新固件的主页面，不得停留在启动器或黑屏等待手动重启。
 2. **内置「TF魔盒应用」页面（小游戏 / 实用应用 / 系统直切承载页）**：
    - 每个新固件必须在主界面或菜单中提供独立的 **「TF魔盒应用」** 入口页面（1-bit SDMMC：`CLK=45, CMD=47, D0=21`，FAT32 `/sdcard`），用于挂载浏览 TF 卡容量、`/APPS/`、`/GAMES/` 以及 `/OS/` 目录。
-   - **点选固件直接切入启动协议**：在「TF魔盒应用」中点选 `/sdcard/OS/<目标>.bin` 确认后，向 `/sdcard/OS/.auto_boot` 写入该文件名并卸载 `/sdcard`，再向 Flash `0x00E6F000` 写入 4 字节 `"MBOO"` 并调用 `esp_restart()`；魔盒启动器开机读到 `.auto_boot` 会自动删除该文件、备份当前系统 NVS、恢复目标系统 NVS、刷写 `ota_0` 并直接重启进入选中固件。
+   - **点选固件直接切入启动协议**：固件须在 `sdkconfig.defaults` 开启 `CONFIG_FATFS_LFN_HEAP=y`（支持长文件名）；在「TF魔盒应用」中点选 `/sdcard/OS/<目标>.bin` 时，弹出二级确认菜单（**「确认进入新系统？」**，提供 **「确认进入 / 取消返回」**，支持旋钮和 A/B 切换选择、OK 确认）；用户选择确认进入后，向 `/sdcard/OS/AUTOBOOT.TXT` 写入该文件名并卸载 `/sdcard`，再向 Flash `0x00E6F000` 写入 4 字节 `"MBOO"` 并调用 `esp_restart()`；魔盒启动器开机读到 `AUTOBOOT.TXT` 会自动删除该文件、备份当前系统 NVS、恢复目标系统 NVS、刷写 `ota_0` 并直接重启进入选中固件。
    - **目录隔离红线**：除上述写入 `/sdcard/OS/.auto_boot` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；扩展应用与小游戏统一放 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`。
 3. **电池电量与充电状态检测（强制标配）**：
    - 状态栏或系统页必须实时显示电池电量百分比与充电状态，严格使用 Badge-5 LCD v2 实测引脚（参考 [main/battery.c](main/battery.c)）：
