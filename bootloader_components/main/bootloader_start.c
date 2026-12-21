@@ -1,7 +1,8 @@
 /*
  * Pocket MultiBoot Custom Bootloader for Badge-5 LCD v2 (ESP32-S3)
- * Hold Button A (GPIO 1), Button B (GPIO 48), or Encoder Press (GPIO 39)
- * for ~150ms at power-on to enter the SD Card Multi-OS Launcher ('launcher' / test).
+ * Only Button B (GPIO 48) held for ~150ms at power-on — or one-shot flash flag
+ * 0x00E6F000 == "MBOO" (from long-press B 5s in OS or USB push) — enters the
+ * SD Card Multi-OS Launcher ('launcher' / test). Button A & OK never trigger it.
  */
 #include <stdbool.h>
 #include "sdkconfig.h"
@@ -45,30 +46,22 @@ static bool check_usb_magic_flag(void)
 
 static bool check_multiboot_trigger(void)
 {
-    // Badge-5 LCD v2 non-strapping buttons (all active LOW):
-    // GPIO 1 = Btn A, GPIO 48 = Btn B, GPIO 39 = Encoder Press
-    const uint32_t pins[3] = { 1, 48, 39 };
-    for (int i = 0; i < 3; i++) {
-        setup_btn_input(pins[i]);
-    }
+    // Badge-5 LCD v2: ONLY Button B (GPIO 48, active LOW) triggers launcher at boot.
+    // Button A (GPIO 1) and OK (GPIO 39) are intentionally excluded.
+    setup_btn_input(48);
     esp_rom_delay_us(10000); // 10 ms pull-up settle
 
-    int v0 = gpio_ll_get_level(&GPIO, 1);
     int v1 = gpio_ll_get_level(&GPIO, 48);
-    int v2 = gpio_ll_get_level(&GPIO, 39);
-    esp_rom_printf("MULTIBOOT_CHECK: io1=%d io48=%d io39=%d\n", v0, v1, v2);
+    esp_rom_printf("MULTIBOOT_CHECK: io48=%d\n", v1);
 
-    bool any_pressed = (v0 == 0 || v1 == 0 || v2 == 0);
-    if (!any_pressed) {
+    if (v1 != 0) {
         return false;
     }
 
-    // Confirm held for 150 ms to avoid noise
+    // Confirm Button B held for 150 ms to avoid noise
     for (int t = 0; t < 15; t++) {
         esp_rom_delay_us(10000);
-        if (gpio_ll_get_level(&GPIO, 1) == 0 ||
-            gpio_ll_get_level(&GPIO, 48) == 0 ||
-            gpio_ll_get_level(&GPIO, 39) == 0) {
+        if (gpio_ll_get_level(&GPIO, 48) == 0) {
             continue;
         }
         return false;
