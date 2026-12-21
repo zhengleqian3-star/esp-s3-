@@ -6,6 +6,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include <unistd.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/usb_serial_jtag.h"
@@ -258,6 +260,44 @@ static void usb_sync_task(void *arg) {
             if (s_reload_cb) s_reload_cb();
         } else if (strncmp(line, "MB_STAT ", 8) == 0) {
             handle_stat(line + 8);
+        } else if (strncmp(line, "MB_LIST", 7) == 0) {
+            const char *sub = (line[7] == ' ' && line[8]) ? (line + 8) : "OS";
+            if (strstr(sub, "..") || sub[0] == '/') {
+                usb_write_str("ERR BAD_PATH\n");
+            } else {
+                static char dirp[256], fp[520], out[320];
+                snprintf(dirp, sizeof(dirp), "%s/%.200s", SD_MOUNT_POINT, sub);
+                DIR *d = opendir(dirp);
+                if (!d) {
+                    usb_write_str("ERR OPENDIR\n");
+                } else {
+                    struct dirent *e;
+                    while ((e = readdir(d)) != NULL) {
+                        if (e->d_name[0] == '.') continue;
+                        struct stat st;
+                        snprintf(fp, sizeof(fp), "%.250s/%.255s", dirp, e->d_name);
+                        unsigned long sz = (stat(fp, &st) == 0) ? (unsigned long)st.st_size : 0;
+                        snprintf(out, sizeof(out), "FILE %.255s %lu\n", e->d_name, sz);
+                        usb_write_str(out);
+                    }
+                    closedir(d);
+                    usb_write_str("END\n");
+                }
+            }
+        } else if (strncmp(line, "MB_DEL ", 7) == 0) {
+            const char *rel = line + 7;
+            if (!rel[0] || strstr(rel, "..") || rel[0] == '/' || strchr(rel, '\\')) {
+                usb_write_str("ERR BAD_PATH\n");
+            } else {
+                static char fp[300];
+                snprintf(fp, sizeof(fp), "%s/%.240s", SD_MOUNT_POINT, rel);
+                if (unlink(fp) == 0) {
+                    usb_write_str("OK\n");
+                    if (s_reload_cb) s_reload_cb();
+                } else {
+                    usb_write_str("ERR DEL_FAIL\n");
+                }
+            }
         } else if (strncmp(line, "MB_PUT_PATH ", 12) == 0) {
             char rel[200] = {0};
             unsigned long fsize = 0;
