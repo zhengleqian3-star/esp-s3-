@@ -276,26 +276,32 @@ void sd_renumber_os_list(void) {
 
     if (any_change) {
         char p1[300], p2[300];
-        // Pass 1: move changed files to temporary names to prevent any collision
+        // Pass 1: move changed files to safe non-dot temp names (avoids FATFS leading-dot rejection!)
         for (int i = 0; i < count; i++) {
             if (strcmp(old_names[i], new_names[i]) == 0) continue;
             snprintf(p1, sizeof(p1), "%s/%.95s", OS_DIR_PATH, old_names[i]);
-            snprintf(p2, sizeof(p2), "%s/.ren_%02d.tmp", OS_DIR_PATH, i + 1);
-            rename(p1, p2);
+            snprintf(p2, sizeof(p2), "%s/REN_%02d.TMP", OS_DIR_PATH, i + 1);
+            remove(p2);
+            if (rename(p1, p2) != 0) {
+                ESP_LOGW(TAG, "rename pass1 failed: %s -> %s", p1, p2);
+            }
 
             snprintf(p1, sizeof(p1), "%s/%.95s.nvs", NVS_DIR_PATH, old_names[i]);
-            snprintf(p2, sizeof(p2), "%s/.ren_%02d.tmp", NVS_DIR_PATH, i + 1);
+            snprintf(p2, sizeof(p2), "%s/REN_%02d.TMP", NVS_DIR_PATH, i + 1);
+            remove(p2);
             rename(p1, p2);
         }
 
         // Pass 2: move temporary files to final sequential names
         for (int i = 0; i < count; i++) {
             if (strcmp(old_names[i], new_names[i]) == 0) continue;
-            snprintf(p1, sizeof(p1), "%s/.ren_%02d.tmp", OS_DIR_PATH, i + 1);
+            snprintf(p1, sizeof(p1), "%s/REN_%02d.TMP", OS_DIR_PATH, i + 1);
             snprintf(p2, sizeof(p2), "%s/%.95s", OS_DIR_PATH, new_names[i]);
-            rename(p1, p2);
+            if (rename(p1, p2) != 0) {
+                ESP_LOGW(TAG, "rename pass2 failed: %s -> %s", p1, p2);
+            }
 
-            snprintf(p1, sizeof(p1), "%s/.ren_%02d.tmp", NVS_DIR_PATH, i + 1);
+            snprintf(p1, sizeof(p1), "%s/REN_%02d.TMP", NVS_DIR_PATH, i + 1);
             snprintf(p2, sizeof(p2), "%s/%.95s.nvs", NVS_DIR_PATH, new_names[i]);
             rename(p1, p2);
         }

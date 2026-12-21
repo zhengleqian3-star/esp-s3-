@@ -803,6 +803,9 @@ void app_main(void) {
                 break;
             }
         }
+        // Auto-heal any numbering gaps (e.g. 02_/03_/04_ -> 01_/02_/03_)
+        sd_renumber_os_list();
+        reload_sd(false);
     }
 
     usb_sync_init(on_usb_progress, on_usb_reload);
