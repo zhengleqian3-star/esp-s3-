@@ -55,17 +55,13 @@
        - **严禁**使用 `usb_serial_jtag_is_connected()` 判断拔线（ESP32-S3 拔线后会锁死返回 `true`）；必须比对 `USB_SERIAL_JTAG.fram_num.sof_frame_index` 在 ≥ 5 ms 窗口前后是否递增（插电脑 USB 每秒 +1000，拔线瞬间冻结），拔线后立即重置电压低点基准。
        - 充电态统一按三条件组合判定：`GPIO 42 == 0`（已充满）|| `USB SOF 帧递增`（插电脑）|| `滤波电压相对运行低点抬升 ≥ 60 mV`（插纯手机充电头，电量 < 85% 时触发）；**严禁**用静态电压阈值（如 `>= 4.14 V`）判断充电，防止满电拔线后闪电图标不灭。
      - **手机式充电动画效果（强制标配）**：充电时状态栏电池图标必须呈现类似手机的**绿色动态流动填充条 + 闪电图标（⚡）**，充满后定格为满格绿色 + 闪电 + `100%`，拔线后 2 秒内灭闪电切回普通电量条，电量 `≤ 20%` 时切换红色低电警示。
-4. **手机式超长待机与息屏唤醒（强制标配，必须提供开通/开关方式）**：
-   - **开通与控制方式（必配）**：
-     - **设置页开关（持久化到 NVS）**：固件设置/系统页中必须提供 **「超长待机：开 / 关」** 开关（并建议提供自动息屏时长选项，如 `30秒 / 1分钟 / 3分钟 / 常亮`）；关闭时保持常亮不休眠（适合桌面摆件/时钟模式），开启后生效。
-     - **一键手动息屏**：提供快捷触发方式（如 **长按 A 键 1.5 秒** 或菜单内 **「立即息屏待机」**），像手机按电源键锁屏一样随时主动息屏。
-   - **开启后的三级省电策略**：
-     - **自动调暗**（无操作 20~30 秒）：`GPIO 14` 背光 PWM 降至 ~15%。
-     - **自动息屏浅休眠**（无操作 45~60 秒，或手动快捷息屏）：关背光 + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 进入 Light Sleep；按任意键（`OK=39 / A=1 / B=48`）即时亮屏恢复（`SLPOUT 0x11` + `DISPON 0x29`），无缝回到原页面。
-     - **超长深度待机（零联网 / 零射频 / 断外设 + 全按键任意唤醒）**（息屏 10~15 分钟且未在充电 `GPIO 42 == 1`）：
-       - **彻底关闭所有联网与射频信号**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`），严禁任何后台联网或射频发射；
-       - **彻底关闭所有潜在耗电外设**：背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 关震动 `GPIO 4 = 0` + 关闭 ES8311 与 I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；
-       - **全按键任意唤醒实现（硬件约束必读）**：因 Badge-5 LCD v2 的 `BTN_OK (GPIO 39)` 与 `BTN_B (GPIO 48)` 不在 ESP32-S3 RTC GPIO（`0~21`）范围内、无法触发 Deep Sleep `EXT0/EXT1`，为满足 **A / B / OK 任意按键均可唤醒**，超长深度待机统一采用 **全断网零射频深度 Light Sleep**：通过 `gpio_wakeup_enable()` 将 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 全部配置为 `GPIO_INTR_LOW_LEVEL` 唤醒源并调用 `esp_sleep_enable_gpio_wakeup()` 后进入 `esp_light_sleep_start()`（关断 Wi-Fi/BLE/全外设后静态电流约 0.24 mA，可待机数周且任意按键毫秒级亮屏恢复）。
+4. **超长待机与任意键唤醒（强制标配：仅长按 A 键主动进入）**：
+   - **触发规则（铁律）**：**平时保持正常状态，严禁自动进入超长待机**；仅当用户主动 **长按 A 键（`GPIO 1`，建议 1.5~2 秒）** 时才触发进入超长待机（避免日常使用或挂机时意外断网休眠）。
+   - **进入超长待机后的零射频省电动作**：
+     - **彻底关闭所有联网与射频信号**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`），严禁任何后台联网或射频发射；
+     - **彻底关闭所有潜在耗电外设**：背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 关功放 `GPIO 3 = 0` + 关震动 `GPIO 4 = 0` + 关闭 ES8311 与 I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；
+     - **等待 A 键松手再武装唤醒**，防止刚进入休眠就被按住的 A 键立刻误唤醒。
+   - **全按键任意唤醒实现（硬件约束必读）**：因 Badge-5 LCD v2 的 `BTN_OK (GPIO 39)` 与 `BTN_B (GPIO 48)` 不在 ESP32-S3 RTC GPIO（`0~21`）范围内、无法触发 Deep Sleep `EXT0/EXT1`，为满足 **A / B / OK 任意按键均可唤醒**，超长待机统一采用 **全断网零射频深度 Light Sleep**：通过 `gpio_wakeup_enable()` 将 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 全部配置为 `GPIO_INTR_LOW_LEVEL` 唤醒源并调用 `esp_sleep_enable_gpio_wakeup()` 后进入 `esp_light_sleep_start()`（关断 Wi-Fi/BLE/全外设后静态电流约 0.24 mA，可待机数周且任意按键毫秒级唤醒恢复）。
 5. **统一双二维码 Wi-Fi 配网规范（凡涉及联网固件必用）**：
    - 任何需要 Wi-Fi 配网的新固件，统一复用仓库内置的双二维码配网组件 [reference/WiFi-Portal-Kit](reference/WiFi-Portal-Kit/接入说明.md)（`components/wifi_portal`，自带 240×320 RGB565 二维码绘制与 `192.168.4.1` 强制门户，手机先扫码连热点、再扫码输入家庭 Wi-Fi 密码）。
    - 配网凭据统一保存在默认 NVS `wifi_portal/station_v1`，通过 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)` 接入（任务栈 ≥ 6 KiB，开机自动优先重连，失败自动弹配网二维码，并支持在设置页传 `force_setup=true` 触发重新配网）。

@@ -1,17 +1,37 @@
 # AI 智能体通用开发提示词（Badge-5 LCD v2 / 魔盒多系统平台）
 
-以后在任意电脑、任意 AI 编程智能体（Antigravity / Codex / Claude Code / Cursor 等）里开发新玩法、新应用或移植开源固件时，直接整段复制下面这段发给智能体即可：
+以后在任意电脑、任意 AI 编程智能体（Antigravity / Codex / Claude Code / Cursor 等）里移植开源固件或开发新玩法时，按场景整段复制发给智能体即可。
+
+## 场景一：移植开源固件（GitHub / Gitee）
 
 ```text
-请先克隆或拉取完整项目源码：https://github.com/zhengleqian3-star/esp-s3-。基于这个项目，先询问我要开发什么新玩法/新固件。
+请先克隆或拉取我的多系统平台仓库：https://github.com/zhengleqian3-star/esp-s3-。
 先阅读仓库根目录的 AGENTS.md，再按需查阅 docs/hardware-spec.md、docs/os-porting-guide.md 与 reference/WiFi-Portal-Kit/接入说明.md，自行定位并准备 ESP-IDF 5.5、Xtensa ESP32-S3 工具链与 Python（esptool/pyserial）环境。
-保留已有修改，新建分支或独立目录开发。严格复用 Badge-5 LCD v2（ESP32-S3 N16R8，16MB Flash + 8MB PSRAM）硬件引脚、旋钮防连跳、音频、陀螺仪 QMI8658A 与震动马达规范；重新设计应用界面，不照搬 demo；中文界面检查字体覆盖。
-新固件必须满足以下产品规范：
-1. 电量与充电：按 GPIO 7 / GPIO 42 + USB SOF 防乱跳规范实现，充电时显示手机式闪电与动态充电条，拔线即消；
-2. 联网配网：凡涉及 Wi-Fi，按 reference/WiFi-Portal-Kit/ 双二维码自动切换配网规范实现；
-3. TF 卡与大资源：内置 TF 卡入口页面（可浏览容量及 /OS、/GAMES、/APPS）；大型游戏走「轻引擎 .bin + TF 卡 /GAMES/<id>/ 流式资源包」；
-4. 超长待机：支持关闭全部射频的低功耗休眠，且 A/B/OK 任意键可唤醒；
-5. 任务栈按双核 Xtensa ESP32-S3 留足余量（空闲任务栈 ≥ 2048 B，常规任务 ≥ 4096 B），严禁栈溢出重启。
-关键需求不明确时先询问，其余自主完成。
-运行编译验证，严禁覆盖设备 Bootloader（0x0）、分区表（0x8000）与魔盒启动器（0xe70000），仅交付 esp32s3 单应用固件（≤ 14 MB，放入 sd_card_ready/OS/xx_<名称>.bin，资源包放入 sd_card_ready/GAMES/ 或 APPS/），并如实汇报编译结果、固件大小与未验证项。完成后主动询问是否刷机测试，未经确认不写入设备；我确认后使用 push_os_usb.py 免按键自动推送到 TF 卡并重启直进新固件。
+
+现在我要把下面这个开源项目移植并添加到我的 Badge-5 LCD v2（ESP32-S3 N16R8，16MB Flash + 8MB PSRAM）设备上：
+【这里粘贴你要移植的 GitHub / Gitee 链接】
+
+请严格按以下规范完成移植：
+1. 硬件完整适配：按 docs/hardware-spec.md 适配 240x320 ST7789 屏幕、ES8311 音频、旋转编码器（防连跳）+ A/B/OK 三键、QMI8658A 陀螺仪、震动马达与 TF 卡（SDMMC 1-bit）；
+2. 电量与充电（强制）：按 GPIO 7 / GPIO 42 + USB SOF 实现，使用实测校准系数 1016/1000 与全段曲线（3.28V=0% ~ 4.16V=100%）+ 放电防回弹 + RTC 软重启继承，充电时显示手机式闪电与动态绿条，拔线即消；
+3. 联网配网（凡需联网强制）：按 reference/WiFi-Portal-Kit/ 双二维码自动切换配网规范实现（先扫热点码，连上自动切 192.168.4.1 配网页码）；
+4. TF 卡入口（强制）：内置「TF卡」浏览页面（可看容量及 /OS、/GAMES、/APPS，退出自动卸载，严禁破坏 /OS/）；大资源放 /GAMES/<id>/ 流式加载；
+5. 超长待机（强制）：仅长按 A 键（1.5~2 秒）主动进入零射频低功耗休眠（关闭全部 Wi-Fi/BLE/外设，A/B/OK 任意键可唤醒），其他时候保持正常状态、不自动进入超长待机；
+6. S3 任务栈防崩：双核 Xtensa ESP32-S3 空闲任务栈 ≥ 2048 B，常规任务 ≥ 4096 B，调度/LVGL 任务 ≥ 8192~12288 B。
+
+严禁覆盖设备 Bootloader（0x0）、分区表（0x8000）与魔盒启动器（0xe70000）。编译验证通过后（esp32s3，≤ 14 MB），将固件保存为 sd_card_ready/OS/xx_<名称>.bin，汇报编译结果、固件大小与未验证项；经我确认后，用 push_os_usb.py 免按键自动推送到 TF 卡并重启直接进入新固件，再抓串口开机日志确认无崩溃。
+```
+
+## 场景二：从零开发新玩法 / 小游戏 / 实用应用
+
+```text
+请先克隆或拉取我的多系统平台仓库：https://github.com/zhengleqian3-star/esp-s3-。基于这个项目，先询问我要开发什么新玩法/新固件。
+先阅读仓库根目录的 AGENTS.md，再按需查阅 docs/hardware-spec.md、docs/os-porting-guide.md 与 reference/WiFi-Portal-Kit/接入说明.md，自行准备 ESP-IDF 5.5、Xtensa ESP32-S3 工具链与 Python（esptool/pyserial）环境。
+保留已有修改，新建分支或独立目录开发。复用 Badge-5 LCD v2 硬件规范，重新设计界面（不照搬 demo，检查中文字体覆盖），并强制内置：
+1. 实测校准电量（1016/1000，3.28V~4.16V 曲线 + 防回弹 + RTC 软重启继承 + 手机式充电闪电动效）；
+2. 凡需联网用双二维码自动切换配网（reference/WiFi-Portal-Kit/）；
+3. 内置 TF 卡入口页（大游戏走轻引擎 .bin + TF 卡 /GAMES/<id>/ 流式资源）；
+4. 超长待机：仅长按 A 键（1.5~2 秒）主动进入零射频低功耗休眠（A/B/OK 任意键唤醒），其他时候保持正常状态不自动休眠；
+5. ESP32-S3 双核任务栈留足余量（空闲栈 ≥ 2048 B，常规任务 ≥ 4096 B）。
+关键需求不明确时先询问，其余自主完成。严禁覆盖 0x0 / 0x8000 / 0xe70000，仅交付 esp32s3 单应用固件（≤ 14 MB，放入 sd_card_ready/OS/xx_<名称>.bin），汇报测试结果与未验证项，经我确认后用 push_os_usb.py 免按键自动推送并重启直进新固件。
 ```
