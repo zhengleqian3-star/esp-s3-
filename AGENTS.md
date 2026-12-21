@@ -47,9 +47,9 @@
 1. **烧入新固件后自动重启并直接进入新固件页面**：
    - 通过多系统启动器切换或 USB 刷入/推送新固件完成后，必须自动切换启动分区到 `ota_0` 并执行 `esp_restart()`，直接进入新固件的主页面，不得停留在启动器或黑屏等待手动重启。
 2. **内置「TF魔盒应用」页面（小游戏 / 实用应用 / 系统直切承载页）**：
-   - 每个新固件必须在主界面或菜单中提供独立的 **「TF魔盒应用」** 入口页面（1-bit SDMMC：`CLK=45, CMD=47, D0=21`，FAT32 `/sdcard`），用于挂载浏览 TF 卡容量、`/APPS/`、`/GAMES/` 以及 `/OS/` 目录。
+   - **一级显眼入口（硬性必检，严禁隐藏）**：每个新固件必须在**一级主菜单 / 应用列表首屏（无需翻多页，严禁藏在二级设置或隐藏长按组合键里）**提供独立且显眼的 **「TF魔盒应用」** 图标/菜单项（1-bit SDMMC：`CLK=45, CMD=47, D0=21`，FAT32 `/sdcard`），用户开机进菜单一眼可见、点 OK 直达，用于浏览 TF 卡容量、`/APPS/`、`/GAMES/` 以及 `/OS/` 目录。
+   - **固件内换新卡弹窗极速格式化（硬性必检）**：统一复用公共组件 [reference/tf_fast_format](reference/tf_fast_format/include/tf_fast_format.h)（`tf_sd_mount_checked` + `tf_fast_format_fat32` + `tf_backup_running_os_if_empty`）。在「TF魔盒应用」中尝试挂载 TF 卡时，若返回 `TF_MOUNT_BAD_FS`（卡已插入但为 exFAT / 未格式化 / GPT 等非 FAT32 格式），**必须弹出二级确认框（「检测到新卡(非FAT32)，是否格式化为 FAT32？」— 默认高亮取消防误格，选确认格式化后执行）**，严禁静默清空；用户确认后通过 32 KB 内部 DMA 突发极速格式化（64G 约 4 秒、128G 约 9 秒、256G 约 18 秒）并实时显示进度条，自动创建 `/OS`、`/OS/.nvs`、`/GAMES`、`/APPS` 并备份当前系统到新卡 `/OS/01_<name>.bin`（仅当 `/OS` 为空时），老 FAT32 卡绝不触发。
    - **点选固件直接切入启动协议**：固件须在 `sdkconfig.defaults` 开启 `CONFIG_FATFS_LFN_HEAP=y`（支持长文件名）；在「TF魔盒应用」中点选 `/sdcard/OS/<目标>.bin` 时，弹出二级确认菜单（**「确认进入新系统？」**，提供 **「确认进入 / 取消返回」**，支持旋钮和 A/B 切换选择、OK 确认）；用户选择确认进入后，向 `/sdcard/OS/AUTOBOOT.TXT` 写入该文件名并卸载 `/sdcard`，再向 Flash `0x00E6F000` 写入 4 字节 `"MBOO"` 并调用 `esp_restart()`；魔盒启动器开机读到 `AUTOBOOT.TXT` 会自动删除该文件、备份当前系统 NVS、恢复目标系统 NVS、刷写 `ota_0` 并直接重启进入选中固件。
-   - **固件内换新卡弹窗极速格式化（强制标配）**：统一复用公共组件 [reference/tf_fast_format](reference/tf_fast_format/include/tf_fast_format.h)（`tf_sd_mount_checked` + `tf_fast_format_fat32` + `tf_backup_running_os_if_empty`）。在「TF魔盒应用」中尝试挂载 TF 卡时，若返回 `TF_MOUNT_BAD_FS`（卡已插入但为 exFAT / 未格式化 / GPT 等非 FAT32 格式），**必须弹出二级确认框（「检测到新卡(非FAT32)，是否格式化为 FAT32？」— 确认格式化 / 取消返回）**，严禁静默清空；用户确认后通过 32 KB 内部 DMA 突发极速格式化（64G 约 4 秒、128G 约 9 秒、256G 约 18 秒）并实时显示进度条，自动创建 `/OS`、`/OS/.nvs`、`/GAMES`、`/APPS` 并备份当前系统到新卡 `/OS/01_<name>.bin`（仅当 `/OS` 为空时），老 FAT32 卡绝不触发。
    - **目录隔离与持久化存储红线（防丢资料必读）**：
      - 除写入 `/sdcard/OS/AUTOBOOT.TXT` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；
      - **NVS 独立存档按「去编号核心名」绑定**：魔盒启动器切系统时自动将 24 KB `nvs` 分区按去前缀核心名备份/恢复至 `/sdcard/OS/.nvs/<核心名>.nvs`（如 `01_PassportOS.bin`、`04_PassportOS.bin` 统一绑定 `PassportOS.nvs`），确保删除其他固件自动重排编号后**绝不丢失 Wi-Fi 与文本资料**；
