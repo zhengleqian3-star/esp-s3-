@@ -94,7 +94,20 @@ def read_line(ser: serial.Serial, timeout: float = 10.0) -> str:
     return ""
 
 
-def ping(ser: serial.Serial, retries: int = 60) -> bool:
+def open_serial_no_reset(port: str, timeout: float = 0.2) -> serial.Serial:
+    """Open ESP32-S3 USB Serial/JTAG WITHOUT toggling DTR/RTS (prevents accidental reboot back to old OS!)."""
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = 115200
+    ser.timeout = timeout
+    ser.write_timeout = 5.0
+    ser.dtr = False
+    ser.rts = False
+    ser.open()
+    return ser
+
+
+def ping(ser: serial.Serial, retries: int = 12) -> bool:
     ser.reset_input_buffer()
     for _ in range(retries):
         ser.write(b"MB_PING\n")
@@ -265,32 +278,32 @@ def main():
         sys.exit("No ESP32-S3 COM port found! Connect USB or pass --port COMx.")
 
     last_pushed_os = None
-    ser = serial.Serial(port, 115200, timeout=0.2)
+    ser = open_serial_no_reset(port, timeout=0.2)
     in_launcher = False
     try:
-        in_launcher = ping(ser)
+        in_launcher = ping(ser, retries=3)
     finally:
         if not in_launcher:
             ser.close()
 
     if not in_launcher:
         if not auto_enter_launcher(port):
-            sys.exit(f"Could not auto-enter launcher on {port}. Hold Button A while powering on and retry.")
-        # Re-open serial port (USB Serial/JTAG re-enumerates briefly after hard reset)
+            sys.exit(f"Could not auto-enter launcher on {port}. Hold Button B (GPIO 48) while powering on and retry.")
+        # Re-open serial port WITHOUT DTR/RTS reset (USB Serial/JTAG re-enumerates briefly after hard reset)
         ser = None
-        for _ in range(15):
+        for _ in range(20):
             try:
-                ser = serial.Serial(port, 115200, timeout=0.2)
-                if ping(ser):
+                ser = open_serial_no_reset(port, timeout=0.2)
+                if ping(ser, retries=4):
                     in_launcher = True
                     break
                 ser.close()
                 ser = None
             except serial.SerialException:
                 pass
-            time.sleep(0.4)
+            time.sleep(0.5)
         if not in_launcher or ser is None:
-            sys.exit(f"Device on {port} did not respond after auto-reboot. Check bootloader update or hold Button A.")
+            sys.exit(f"Device on {port} did not respond after auto-reboot. Check bootloader update or hold Button B (GPIO 48).")
 
     try:
         print(f"Connected to TOY OS Launcher on {port}!", flush=True)

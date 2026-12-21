@@ -20,13 +20,13 @@ ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 RELEASES = ROOT / "releases"
 DESKTOP = Path.home() / "Desktop"
-OUT_NAME = "Badge5_新机一键烧录包_全四系统_v3.zip"
+OUT_NAME = "Badge5_新机一键烧录包_全四系统_v4.zip"
 
 FLASH_NEW_MACHINE_PY = r'''"""
-Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录工具（全四系统最新完整版 v3）
+Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录工具（全四系统最新完整版 v4）
 1. 自动清理旧 NVS (0x9000) 与启动标志位 (0xe6f000)；
 2. 一次性烧录：Bootloader(0x0, 仅B键) + 14MB分区表(0x8000) + otadata(0xf000)
-               + 01 AI护照多宝箱(0x20000) + 魔盒启动器 v3(0xe70000)；
+               + 01 AI护照多宝箱(0x20000) + 魔盒启动器 v4(0xe70000)；
 3. 若新机已插 TF 卡（哪怕是全新未格式化 / exFAT 64G~256G 卡），自动进启动器极速转 FAT32，
    并自动免拔卡写入全部 4 套最新规范固件 + 对讲机音效，完成后重启直接进入系统！
 """
@@ -92,17 +92,24 @@ def sync_all_to_tf(port: str) -> bool:
         print("[提示] 写入启动器标志失败，跳过 TF 卡同步。", flush=True)
         return False
 
-    time.sleep(2.8)
-    ser = serial.Serial()
-    ser.port = port
-    ser.baudrate = 115200
-    ser.timeout = 0.25
-    ser.dtr = False
-    ser.rts = False
-    try:
-        ser.open()
-    except Exception as e:
-        print(f"[提示] 无法打开串口 {port} ({e})，跳过 TF 卡同步。", flush=True)
+    time.sleep(2.5)
+    ser = None
+    for _ in range(18):
+        try:
+            s = serial.Serial()
+            s.port = port
+            s.baudrate = 115200
+            s.timeout = 0.25
+            s.write_timeout = 5.0
+            s.dtr = False
+            s.rts = False
+            s.open()
+            ser = s
+            break
+        except Exception:
+            time.sleep(0.5)
+    if ser is None:
+        print(f"[提示] 无法打开串口 {port}，跳过 TF 卡同步。", flush=True)
         return False
 
     try:
@@ -210,7 +217,7 @@ def flash_one(port: str, sync_sd: bool) -> bool:
 def main():
     ensure_deps()
     print("=" * 62)
-    print("  Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键换机烧录包 (全四系统 v3)")
+    print("  Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键换机烧录包 (全四系统 v4)")
     print("  1. AI护照多宝箱  2. 直播电视  3. 工作工具箱  4. 对讲机")
     print("=" * 62)
     ans = input("新机里是否已插好 TF 卡并自动同步全部 4 套系统？(Y/n，默认 Y): ").strip().lower()
@@ -261,14 +268,24 @@ if /i "%PY%"=="py.exe" (
 pause
 """
 
-README_TEXT = """Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录包（全四系统最新完整版 v3）
+README_TEXT = """Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录包（全四系统最新完整版 v4）
 ========================================================================
-本包已集齐最新全套固件与魔盒启动器 v3，换到任意一台全新机器上刷完即刻拥有全部 4 套系统：
+本包已集齐最新全套固件与魔盒启动器 v4，换到任意一台全新机器上刷完即刻拥有全部 4 套系统：
+
+【v4 重点加固】
+- 修复 push_os_usb 串口打开未禁 DTR/RTS 导致误触发复位退回旧系统的 Bug；
+- 启动器开启 UTF-8 长文件名 + 去编号核心名容错匹配 + 20MHz→10MHz 自动降频重试读卡，根治「无法读取固件文件」；
+- 启动器新增 ESP32-S3 单应用头校验（0xABCD5432），防止把 0x0 合并包误放 /OS/ 刷成重启循环。
+
+【重要防坑提醒（给他人刷机必看）】
+1. 务必使用本 v4 压缩包，请勿再发旧的 v1/v2 压缩包（旧包启动器主栈仅 3.5KB，切新固件会崩回旧系统）；
+2. 以后往 TF 卡 /OS/ 里新增固件时，必须放「ESP32-S3 单应用 .bin（≤14MB）」，严禁把 Merged_0x0.bin 整片合并包放进 /OS/；
+3. 若用电脑工具直刷单个新应用，地址是 0x20000（不要刷到 0x10000），也不要覆盖 0x0 Bootloader！
 
 【主板内置】
 - Bootloader (0x0)：仅按住 B 键(GPIO 48)开机，或系统内长按 B 键 5 秒自动回启动器
 - 14 MB 多系统分区表 (0x8000)
-- 魔盒启动器 v3 (0xe70000)：16KB 防崩主栈 + 极速 DMA FAT32 格式化(64G约4s/256G约18s) + 去编号 NVS 隔离 + 中文系统名
+- 魔盒启动器 v4 (0xe70000)：16KB 防崩主栈 + 极速 DMA FAT32 格式化(64G约4s/256G约18s) + UTF-8/降频读卡容错 + 去编号 NVS 隔离
 - 默认首启系统 (0x20000)：01 AI护照多宝箱 (Passport OS)
 
 【TF 卡全四套最新规范系统（sd_card_ready/）】

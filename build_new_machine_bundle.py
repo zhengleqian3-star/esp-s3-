@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
 RELEASES = ROOT / "releases"
 DESKTOP = Path.home() / "Desktop"
-OUT_NAME = "Badge5_新机一键烧录包_PassportOS_v3.zip"
+OUT_NAME = "Badge5_新机一键烧录包_PassportOS_v4.zip"
 
 FLASH_NEW_MACHINE_PY = r'''"""
 Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键批量烧录工具 (v3)
@@ -124,8 +124,8 @@ def flash_one(port: str, sync_sd: bool) -> bool:
 def main():
     ensure_deps()
     print("=" * 60)
-    print("  Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录工具 v3")
-    print("  内置：魔盒启动器 v3（16KB防崩栈 + 极速DMA转FAT32）+ Passport OS")
+    print("  Badge-5 LCD v2 (ESP32-S3 N16R8) 新机一键烧录工具 v4")
+    print("  内置：魔盒启动器 v4（16KB防崩栈 + 极速DMA转FAT32 + 读卡容错）+ Passport OS")
     print("=" * 60)
     ans = input("新机里是否已插好 TF 卡并需要同时写入 01_PassportOS.bin？(Y/n，默认 Y): ").strip().lower()
     sync_sd = (ans != "n")

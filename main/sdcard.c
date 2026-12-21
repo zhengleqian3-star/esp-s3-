@@ -46,6 +46,13 @@ esp_err_t sd_mount(void) {
     slot_cfg.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
     esp_err_t err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, &s_card);
+    if (err != ESP_OK && err != ESP_FAIL) {
+        // Retry at conservative 10 MHz for picky / high-capacity / long-trace TF cards
+        ESP_LOGW(TAG, "SD mount @ 20MHz failed (%s), retrying @ 10MHz...", esp_err_to_name(err));
+        vTaskDelay(pdMS_TO_TICKS(60));
+        host.max_freq_khz = 10000;
+        err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, &s_card);
+    }
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "SD mount failed: %s", esp_err_to_name(err));
         s_card = NULL;

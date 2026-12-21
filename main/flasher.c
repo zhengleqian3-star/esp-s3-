@@ -6,12 +6,16 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_image_format.h"
+#include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_heap_caps.h"
 
@@ -143,6 +147,41 @@ static void restore_or_clean_nvs(const char *new_os_name, const char *prev_os_na
     }
 }
 
+static bool find_os_file_once(const char *req_name, char *resolved_name, size_t resolved_len, struct stat *out_st) {
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%s", OS_DIR_PATH, req_name);
+    if (stat(path, out_st) == 0 && S_ISREG(out_st->st_mode) && out_st->st_size >= 4096) {
+        snprintf(resolved_name, resolved_len, "%s", req_name);
+        return true;
+    }
+
+    // Fallback: match case-insensitively or by prefix-free core name (survives renumbering!)
+    char req_core[MAX_OS_NAME] = {0};
+    extract_os_core_key(req_name, req_core, sizeof(req_core));
+    DIR *d = opendir(OS_DIR_PATH);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcasecmp(e->d_name + n - 4, ".bin") != 0) continue;
+        char cand_core[MAX_OS_NAME] = {0};
+        extract_os_core_key(e->d_name, cand_core, sizeof(cand_core));
+        if (strcasecmp(e->d_name, req_name) == 0 ||
+            (req_core[0] && strcasecmp(cand_core, req_core) == 0)) {
+            snprintf(path, sizeof(path), "%s/%.200s", OS_DIR_PATH, e->d_name);
+            if (stat(path, out_st) == 0 && S_ISREG(out_st->st_mode) && out_st->st_size >= 4096) {
+                snprintf(resolved_name, resolved_len, "%.95s", e->d_name);
+                found = true;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 esp_err_t flasher_switch_os(const char *os_filename,
                             const char *prev_os_filename,
                             flash_progress_cb_t cb,
@@ -154,31 +193,50 @@ esp_err_t flasher_switch_os(const char *os_filename,
         return ESP_ERR_NOT_FOUND;
     }
 
-    char path[256];
-    snprintf(path, sizeof(path), "%s/%s", OS_DIR_PATH, os_filename);
+    char resolved_name[MAX_OS_NAME] = {0};
     struct stat st;
-    if (stat(path, &st) != 0 || st.st_size < 4096) {
+    if (!find_os_file_once(os_filename, resolved_name, sizeof(resolved_name), &st)) {
+        ESP_LOGW(TAG, "File '%s' stat failed (errno=%d), remounting SD and retrying...", os_filename, errno);
+        sd_unmount();
+        vTaskDelay(pdMS_TO_TICKS(150));
+        if (sd_mount() == ESP_OK) {
+            find_os_file_once(os_filename, resolved_name, sizeof(resolved_name), &st);
+        }
+    }
+    if (!resolved_name[0]) {
+        ESP_LOGE(TAG, "Cannot locate firmware '%s' under %s (errno=%d)", os_filename, OS_DIR_PATH, errno);
         snprintf(err_msg, err_msg_len, "无法读取固件文件");
         return ESP_ERR_NOT_FOUND;
+    }
+    if (strcmp(resolved_name, os_filename) != 0) {
+        ESP_LOGI(TAG, "Resolved '%s' -> '%s' by core name", os_filename, resolved_name);
+        os_filename = resolved_name;
     }
     if ((uint32_t)st.st_size > ota0->size) {
         snprintf(err_msg, err_msg_len, "固件超过 14MB 上限");
         return ESP_ERR_INVALID_SIZE;
     }
 
+    char path[256];
+    snprintf(path, sizeof(path), "%s/%s", OS_DIR_PATH, os_filename);
     FILE *f = fopen(path, "rb");
     if (!f) {
+        ESP_LOGE(TAG, "fopen('%s') failed errno=%d", path, errno);
         snprintf(err_msg, err_msg_len, "无法读取固件文件");
         return ESP_FAIL;
     }
 
-    // Validate ESP32-S3 application image header before touching flash!
-    esp_image_header_t hdr;
-    if (fread(&hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
+    // Validate ESP32-S3 single-app image header + esp_app_desc_t magic (0xABCD5432 @ 0x20)
+    // BEFORE touching flash! Rejects merged 0x0 images / bootloaders safely.
+    uint8_t probe[36] = {0};
+    if (fread(probe, 1, sizeof(probe), f) != sizeof(probe)) {
+        ESP_LOGE(TAG, "Header read failed on '%s' errno=%d", path, errno);
         fclose(f);
         snprintf(err_msg, err_msg_len, "无法读取固件文件");
         return ESP_FAIL;
     }
+    esp_image_header_t hdr;
+    memcpy(&hdr, probe, sizeof(hdr));
     if (hdr.magic != ESP_IMAGE_HEADER_MAGIC) {
         fclose(f);
         snprintf(err_msg, err_msg_len, "文件头无效（非ESP固件）");
@@ -187,6 +245,15 @@ esp_err_t flasher_switch_os(const char *os_filename,
     if (hdr.chip_id != ESP_CHIP_ID_ESP32S3) {
         fclose(f);
         snprintf(err_msg, err_msg_len, "芯片不匹配（非ESP32-S3）");
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint32_t app_magic = 0;
+    memcpy(&app_magic, probe + 0x20, sizeof(app_magic));
+    if (app_magic != ESP_APP_DESC_MAGIC_WORD) {
+        ESP_LOGE(TAG, "Rejected non-app image '%s' (off0x20=0x%08lx != 0x%08lx, merged 0x0 bin?)",
+                 os_filename, (unsigned long)app_magic, (unsigned long)ESP_APP_DESC_MAGIC_WORD);
+        fclose(f);
+        snprintf(err_msg, err_msg_len, "请勿放合并包（非单应用固件）");
         return ESP_ERR_INVALID_ARG;
     }
     fseek(f, 0, SEEK_SET);
