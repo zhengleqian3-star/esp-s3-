@@ -9,13 +9,27 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_rom_sys.h"
+#include "esp_attr.h"
+#include "esp_system.h"
 #include "esp_log.h"
 
 static const char *TAG = "battery";
 
-// Optional single-point multimeter calibration ratio (Vbat_real / Vbat_adc)
-#define VBAT_CAL_NUM   1000
+// Real-world multimeter calibration ratio (measured 3.782V real vs 3.720V raw ADC -> 1.016)
+#define VBAT_CAL_NUM   1016
 #define VBAT_CAL_DEN   1000
+// Launcher runs without Wi-Fi/BLE/audio load (~40mV higher than active OS load)
+#define LAUNCHER_LIGHT_LOAD_COMP_MV  40
+
+typedef struct {
+    uint32_t magic;
+    int16_t pct;
+    int16_t mv;
+    uint32_t check;
+} rtc_bat_state_t;
+
+#define RTC_BAT_MAGIC 0x4D424154UL
+static RTC_NOINIT_ATTR rtc_bat_state_t s_rtc_bat;
 
 static adc_oneshot_unit_handle_t s_adc = NULL;
 static adc_cali_handle_t s_cali = NULL;
@@ -32,19 +46,20 @@ static int cmp_int(const void *a, const void *b) {
     return (*(const int *)a) - (*(const int *)b);
 }
 
-// Under-load LiPo discharge curve (calibrated for ESP32-S3 + ST7789 backlight active)
+// Real-world calibrated LiPo discharge curve (4.178V full -> 3.27V hardware cutoff)
 static int mv_to_percent_loaded(int mv) {
     static const struct { int mv; int pct; } lut[] = {
-        { 3350,   0 },
-        { 3480,   5 },
-        { 3580,  15 },
-        { 3660,  30 },
-        { 3720,  45 },
-        { 3780,  60 },
-        { 3860,  75 },
-        { 3960,  88 },
-        { 4060,  96 },
-        { 4120, 100 },
+        { 3280,   0 },
+        { 3400,   3 },
+        { 3520,  10 },
+        { 3640,  20 },
+        { 3730,  35 },
+        { 3780,  48 },
+        { 3830,  60 },
+        { 3900,  72 },
+        { 3990,  85 },
+        { 4080,  95 },
+        { 4160, 100 },
     };
     const int n = (int)(sizeof(lut) / sizeof(lut[0]));
     if (mv <= lut[0].mv) return 0;
@@ -182,9 +197,19 @@ void battery_read(battery_info_t *out) {
 
     if (s_filtered_mv >= 2500 && s_filtered_mv <= 4600) {
         out->valid = true;
-        int raw_pct = stdby_full ? 100 : mv_to_percent_loaded(s_filtered_mv);
+        int eff_mv = s_filtered_mv - (likely_charging ? 0 : LAUNCHER_LIGHT_LOAD_COMP_MV);
+        int raw_pct = stdby_full ? 100 : mv_to_percent_loaded(eff_mv);
         if (s_reported_pct < 0) {
-            s_reported_pct = raw_pct;
+            // Inherit soft-reboot discharge floor when not charging
+            if (!likely_charging && esp_reset_reason() == ESP_RST_SW &&
+                s_rtc_bat.magic == RTC_BAT_MAGIC &&
+                s_rtc_bat.check == (RTC_BAT_MAGIC ^ (uint32_t)(uint16_t)s_rtc_bat.pct ^ ((uint32_t)(uint16_t)s_rtc_bat.mv << 16)) &&
+                s_rtc_bat.pct >= 0 && s_rtc_bat.pct <= 100 &&
+                s_rtc_bat.pct < raw_pct && (raw_pct - s_rtc_bat.pct) <= 15) {
+                s_reported_pct = s_rtc_bat.pct;
+            } else {
+                s_reported_pct = raw_pct;
+            }
         } else if (stdby_full) {
             s_reported_pct = 100;
         } else {
@@ -200,6 +225,10 @@ void battery_read(battery_info_t *out) {
         }
         if (s_reported_pct < 0) s_reported_pct = 0;
         if (s_reported_pct > 100) s_reported_pct = 100;
+        s_rtc_bat.magic = RTC_BAT_MAGIC;
+        s_rtc_bat.pct = (int16_t)s_reported_pct;
+        s_rtc_bat.mv = (int16_t)s_filtered_mv;
+        s_rtc_bat.check = RTC_BAT_MAGIC ^ (uint32_t)(uint16_t)s_rtc_bat.pct ^ ((uint32_t)(uint16_t)s_rtc_bat.mv << 16);
         out->percent = s_reported_pct;
     }
 }

@@ -49,7 +49,7 @@
    - **目录隔离红线**：严禁读写或破坏启动器保留目录 `/sdcard/OS/`（含 `.nvs`、`.active_os`、`.history`、`.favorites`）；新固件扩展应用与小游戏统一存放在 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`。
 3. **电池电量与充电状态检测（强制标配）**：
    - 状态栏或系统页必须实时显示电池电量百分比与充电状态，严格使用 Badge-5 LCD v2 实测引脚（参考 [main/battery.c](main/battery.c)）：
-     - `VBAT_ADC = GPIO 7`（`ADC1_CHANNEL_6`，12-bit，12 dB 衰减，Curve-Fitting 校准，1:1 分压 `Vbat = Vadc × 2`；**必须**跨时间分散采样 ≥ 32 点去极值均值 + EMA 低通滤波 + **带载锂电曲线（3.35V~4.12V）+ 放电单调防反弹**，仅在检测到真实充电抬升 ≥ 60 mV 或充满时允许百分比回升，彻底消除纹波乱跳与负载减轻假回血）。
+     - `VBAT_ADC = GPIO 7`（`ADC1_CHANNEL_6`，12-bit，12 dB 衰减，Curve-Fitting 校准，1:1 分压 `Vbat = Vadc × 2 × 1016 / 1000` 实测分压补偿；**必须**跨时间分散采样 ≥ 32 点去极值均值 + EMA 低通滤波 + **实测带载锂电曲线（3.28V=0% ~ 4.16V=100%，对齐 4.178V 满电与 3.27V 关机）+ 放电单调防反弹 + `RTC_NOINIT_ATTR` 软重启继承**；无 Wi-Fi 轻载启动器查表时加 `-40 mV` 轻载补偿，确保与运行态固件电量对齐）。
      - `CHG_STAT = GPIO 42`（TP4056 `STDBY` 脚，低电平表示充满；注意本板未将 `VDDUSB` 或 `TP4056 CHRG` 接入主控 GPIO，未接电池或电压越界时显示 `USB`）。
      - **USB 插拔与充电检测防踩坑铁律**：
        - **严禁**使用 `usb_serial_jtag_is_connected()` 判断拔线（ESP32-S3 拔线后会锁死返回 `true`）；必须比对 `USB_SERIAL_JTAG.fram_num.sof_frame_index` 在 ≥ 5 ms 窗口前后是否递增（插电脑 USB 每秒 +1000，拔线瞬间冻结），拔线后立即重置电压低点基准。
