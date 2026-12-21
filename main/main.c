@@ -632,7 +632,7 @@ static void screen_install_new(void) {
 
 // Screen: 安装历史
 static void screen_history(void) {
-    history_entry_t hist[MAX_HISTORY_ITEMS];
+    static history_entry_t hist[MAX_HISTORY_ITEMS];
     int count = sd_history_load(hist, MAX_HISTORY_ITEMS);
     int sel = 0;
     int scroll = 0;

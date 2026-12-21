@@ -227,12 +227,19 @@ static void history_rewrite_after_change(const char *deleted_name,
                                          char (*old_names)[MAX_OS_NAME],
                                          char (*new_names)[MAX_OS_NAME],
                                          int map_count) {
-    history_entry_t hist[MAX_HISTORY_ITEMS];
+    history_entry_t *hist = calloc(MAX_HISTORY_ITEMS, sizeof(history_entry_t));
+    if (!hist) return;
     int hcnt = sd_history_load(hist, MAX_HISTORY_ITEMS);
-    if (hcnt <= 0) return;
+    if (hcnt <= 0) {
+        free(hist);
+        return;
+    }
 
     FILE *f = fopen(HISTORY_FILE, "w");
-    if (!f) return;
+    if (!f) {
+        free(hist);
+        return;
+    }
 
     for (int i = 0; i < hcnt; i++) {
         if (deleted_name && deleted_name[0] && strcasecmp(hist[i].name, deleted_name) == 0) {
@@ -248,6 +255,7 @@ static void history_rewrite_after_change(const char *deleted_name,
         fprintf(f, "%s|%s\n", hist[i].action[0] ? hist[i].action : "LAUNCH", out_name);
     }
     fclose(f);
+    free(hist);
 }
 
 void sd_renumber_os_list(void) {
@@ -275,7 +283,7 @@ void sd_renumber_os_list(void) {
     }
 
     if (any_change) {
-        char p1[300], p2[300];
+        static char p1[256], p2[256];
         // Pass 1: move changed files to safe non-dot temp names (avoids FATFS leading-dot rejection!)
         for (int i = 0; i < count; i++) {
             if (strcmp(old_names[i], new_names[i]) == 0) continue;
@@ -402,11 +410,15 @@ int sd_history_load(history_entry_t *out_list, int max_items) {
 
 void sd_history_record(const char *name, const char *action) {
     if (!s_card || !name || !name[0]) return;
-    history_entry_t old[MAX_HISTORY_ITEMS];
+    history_entry_t *old = calloc(MAX_HISTORY_ITEMS, sizeof(history_entry_t));
+    if (!old) return;
     int old_cnt = sd_history_load(old, MAX_HISTORY_ITEMS);
 
     FILE *f = fopen(HISTORY_FILE, "w");
-    if (!f) return;
+    if (!f) {
+        free(old);
+        return;
+    }
 
     fprintf(f, "%s|%s\n", (action && action[0]) ? action : "LAUNCH", name);
     int written = 1;
@@ -416,6 +428,7 @@ void sd_history_record(const char *name, const char *action) {
         written++;
     }
     fclose(f);
+    free(old);
 }
 
 int sd_fav_load(char out_names[][MAX_OS_NAME], int max_items) {
