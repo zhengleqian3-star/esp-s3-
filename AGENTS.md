@@ -49,7 +49,12 @@
 2. **内置「TF魔盒应用」页面（小游戏 / 实用应用 / 系统直切承载页）**：
    - 每个新固件必须在主界面或菜单中提供独立的 **「TF魔盒应用」** 入口页面（1-bit SDMMC：`CLK=45, CMD=47, D0=21`，FAT32 `/sdcard`），用于挂载浏览 TF 卡容量、`/APPS/`、`/GAMES/` 以及 `/OS/` 目录。
    - **点选固件直接切入启动协议**：固件须在 `sdkconfig.defaults` 开启 `CONFIG_FATFS_LFN_HEAP=y`（支持长文件名）；在「TF魔盒应用」中点选 `/sdcard/OS/<目标>.bin` 时，弹出二级确认菜单（**「确认进入新系统？」**，提供 **「确认进入 / 取消返回」**，支持旋钮和 A/B 切换选择、OK 确认）；用户选择确认进入后，向 `/sdcard/OS/AUTOBOOT.TXT` 写入该文件名并卸载 `/sdcard`，再向 Flash `0x00E6F000` 写入 4 字节 `"MBOO"` 并调用 `esp_restart()`；魔盒启动器开机读到 `AUTOBOOT.TXT` 会自动删除该文件、备份当前系统 NVS、恢复目标系统 NVS、刷写 `ota_0` 并直接重启进入选中固件。
-   - **目录隔离红线**：除上述写入 `/sdcard/OS/AUTOBOOT.TXT` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；扩展应用与小游戏统一放 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`。
+   - **目录隔离与持久化存储红线（防丢资料必读）**：
+     - 除写入 `/sdcard/OS/AUTOBOOT.TXT` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；
+     - **NVS 独立存档按「去编号核心名」绑定**：魔盒启动器切系统时自动将 24 KB `nvs` 分区按去前缀核心名备份/恢复至 `/sdcard/OS/.nvs/<核心名>.nvs`（如 `01_PassportOS.bin`、`04_PassportOS.bin` 统一绑定 `PassportOS.nvs`），确保删除其他固件自动重排编号后**绝不丢失 Wi-Fi 与文本资料**；
+     - **严禁依赖私有 Flash `storage` / `spiffs` 分区存用户资料**：16 MB 多系统分区表仅提供 `nvs (24 KB)`、`ota_0 (14 MB)`、`launcher (1.6 MB)`，**无 Flash SPIFFS `storage` 分区**！所有超过 NVS 容量的文件（头像、名片图片、录音、存档、大资源）**必须存到 TF 卡 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/<game_id>/`**，否则掉电或跨系统切换后无法保存；
+     - **文件名编码规范**：`/sdcard/OS/` 下 `.bin` 镜像文件名一律保持**纯 ASCII**（如 `01_PassportOS.bin`），避免不同固件 FATFS `ANSI_OEM` / `UTF-8` 编码不一致导致乱码或直切失效；中文展示名由魔盒启动器映射显示（`main/main.c` + `gen_cn_font.py`）；
+     - **删除固件体验规范**：在魔盒启动器删除固件后必须自动重排编号并**停留在启动器列表页**，不得自动跳出进入系统；USB 协议同时支持 `MB_LIST <子目录>` 与 `MB_DEL <相对路径>`。
 3. **电池电量与充电状态检测（强制标配）**：
    - 状态栏或系统页必须实时显示电池电量百分比与充电状态，严格使用 Badge-5 LCD v2 实测引脚（参考 [main/battery.c](main/battery.c)）：
      - `VBAT_ADC = GPIO 7`（`ADC1_CHANNEL_6`，12-bit，12 dB 衰减，Curve-Fitting 校准，1:1 分压 `Vbat = Vadc × 2 × 1016 / 1000` 实测分压补偿；**必须**跨时间分散采样 ≥ 32 点去极值均值 + EMA 低通滤波 + **实测带载锂电曲线（3.28V=0% ~ 4.16V=100%，对齐 4.178V 满电与 3.27V 关机）+ 放电单调防反弹 + `RTC_NOINIT_ATTR` 软重启继承**；无 Wi-Fi 轻载启动器查表时加 `-40 mV` 轻载补偿，确保与运行态固件电量对齐）。

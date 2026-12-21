@@ -4,7 +4,9 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <stdlib.h>
+#include <dirent.h>
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_ota_ops.h"
@@ -24,13 +26,57 @@ static const esp_partition_t *get_nvs(void) {
     return esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
 }
 
+// Strip optional leading "NN_" numeric prefix and trailing ".bin" so NVS backups
+// survive OS renumbering / deletions (e.g. 04_PassportOS.bin & 01_PassportOS.bin -> "PassportOS").
+static void extract_os_core_key(const char *os_name, char *out, size_t out_len) {
+    if (!os_name || !out || out_len == 0) return;
+    const char *core = os_name;
+    if (os_name[0] >= '0' && os_name[0] <= '9' &&
+        os_name[1] >= '0' && os_name[1] <= '9' &&
+        os_name[2] == '_') {
+        core = os_name + 3;
+    }
+    snprintf(out, out_len, "%s", core);
+    size_t len = strlen(out);
+    if (len > 4 && strcasecmp(out + len - 4, ".bin") == 0) {
+        out[len - 4] = '\0';
+    }
+}
+
+static bool find_legacy_nvs_backup(const char *core_key, char *out_path, size_t out_len) {
+    DIR *d = opendir(NVS_DIR_PATH);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        if (e->d_name[0] == '.') continue;
+        size_t n = strlen(e->d_name);
+        if (n <= 4 || strcasecmp(e->d_name + n - 4, ".nvs") != 0) continue;
+        char stem[MAX_OS_NAME];
+        size_t copy_len = (n - 4 < sizeof(stem) - 1) ? (n - 4) : (sizeof(stem) - 1);
+        memcpy(stem, e->d_name, copy_len);
+        stem[copy_len] = '\0';
+        char k[MAX_OS_NAME];
+        extract_os_core_key(stem, k, sizeof(k));
+        if (strcasecmp(k, core_key) == 0) {
+            snprintf(out_path, out_len, "%s/%.180s", NVS_DIR_PATH, e->d_name);
+            found = true;
+            break;
+        }
+    }
+    closedir(d);
+    return found;
+}
+
 static void backup_nvs_to_sd(const char *os_name) {
     if (!os_name || !os_name[0]) return;
     const esp_partition_t *nvs = get_nvs();
     if (!nvs) return;
 
+    char key[MAX_OS_NAME];
+    extract_os_core_key(os_name, key, sizeof(key));
     char path[256];
-    snprintf(path, sizeof(path), "%s/%s.nvs", NVS_DIR_PATH, os_name);
+    snprintf(path, sizeof(path), "%s/%.180s.nvs", NVS_DIR_PATH, key);
     uint8_t *buf = malloc(nvs->size);
     if (!buf) return;
 
@@ -47,17 +93,32 @@ static void backup_nvs_to_sd(const char *os_name) {
 
 static void restore_or_clean_nvs(const char *new_os_name, const char *prev_os_name) {
     if (!new_os_name || !new_os_name[0]) return;
-    if (prev_os_name && strcasecmp(new_os_name, prev_os_name) == 0) {
-        // Re-flashing same OS: keep existing NVS untouched
-        return;
+    char new_key[MAX_OS_NAME], prev_key[MAX_OS_NAME] = {0};
+    extract_os_core_key(new_os_name, new_key, sizeof(new_key));
+    if (prev_os_name && prev_os_name[0]) {
+        extract_os_core_key(prev_os_name, prev_key, sizeof(prev_key));
+        if (strcasecmp(new_key, prev_key) == 0) {
+            // Same OS (even if renumbered): keep existing NVS untouched and refresh canonical backup
+            backup_nvs_to_sd(new_os_name);
+            return;
+        }
     }
 
     const esp_partition_t *nvs = get_nvs();
     if (!nvs) return;
 
     char path[256];
-    snprintf(path, sizeof(path), "%s/%s.nvs", NVS_DIR_PATH, new_os_name);
+    snprintf(path, sizeof(path), "%s/%.180s.nvs", NVS_DIR_PATH, new_key);
     FILE *f = fopen(path, "rb");
+    bool migrated = false;
+    if (!f) {
+        char legacy[256];
+        if (find_legacy_nvs_backup(new_key, legacy, sizeof(legacy))) {
+            f = fopen(legacy, "rb");
+            migrated = (f != NULL);
+            if (migrated) ESP_LOGI(TAG, "Migrating legacy NVS %s -> %s", legacy, path);
+        }
+    }
     if (f) {
         uint8_t *buf = malloc(nvs->size);
         if (buf) {
@@ -66,6 +127,10 @@ static void restore_or_clean_nvs(const char *new_os_name, const char *prev_os_na
                 if (esp_partition_erase_range(nvs, 0, nvs->size) == ESP_OK) {
                     esp_partition_write(nvs, 0, buf, nvs->size);
                     ESP_LOGI(TAG, "Restored NVS <- %s", path);
+                    if (migrated) {
+                        FILE *out = fopen(path, "wb");
+                        if (out) { fwrite(buf, 1, nvs->size, out); fclose(out); }
+                    }
                 }
             }
             free(buf);
@@ -126,10 +191,15 @@ esp_err_t flasher_switch_os(const char *os_filename,
     }
     fseek(f, 0, SEEK_SET);
 
-    // Step 1: Backup previous OS NVS
+    // Step 1: Backup previous OS NVS (compare prefix-free core names)
     if (cb) cb("正在备份原系统设置...", 2);
-    if (prev_os_filename && prev_os_filename[0] && strcasecmp(prev_os_filename, os_filename) != 0) {
-        backup_nvs_to_sd(prev_os_filename);
+    if (prev_os_filename && prev_os_filename[0]) {
+        char k1[MAX_OS_NAME], k2[MAX_OS_NAME];
+        extract_os_core_key(prev_os_filename, k1, sizeof(k1));
+        extract_os_core_key(os_filename, k2, sizeof(k2));
+        if (strcasecmp(k1, k2) != 0) {
+            backup_nvs_to_sd(prev_os_filename);
+        }
     }
 
     // Step 2: Begin OTA write into ota_0
