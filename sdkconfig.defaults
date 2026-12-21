@@ -16,16 +16,17 @@ CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x8000
 
-# Multi-OS Bootloader trigger: Hold Button A (GPIO 1, active LOW) for 1s at power-on -> boot 'launcher' (test)
+# Multi-OS Bootloader trigger: Hold Button B (GPIO 48, active LOW) at power-on -> boot 'launcher' (test)
 CONFIG_BOOTLOADER_APP_TEST=y
-CONFIG_BOOTLOADER_NUM_PIN_APP_TEST=1
+CONFIG_BOOTLOADER_NUM_PIN_APP_TEST=48
 CONFIG_BOOTLOADER_APP_TEST_PIN_LOW=y
 CONFIG_BOOTLOADER_HOLD_TIME_GPIO=1
 
-# FATFS: enable long filenames so OS images can have readable names
+# FATFS: enable long filenames; keep FATFS buffers in internal DMA RAM (NOT PSRAM!) so SDMMC uses fast multi-sector DMA
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=128
 CONFIG_FATFS_CODEPAGE_936=y
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
 
 # Keep USB Serial/JTAG console enabled for diagnostics
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

@@ -24,8 +24,10 @@ typedef enum {
     SD_STATUS_BAD_FS,
 } sd_status_t;
 
+typedef void (*sd_format_progress_cb_t)(const char *stage, int percent);
+
 esp_err_t sd_mount(void);
-esp_err_t sd_format_fat32(void);
+esp_err_t sd_format_fat32(sd_format_progress_cb_t cb);
 void sd_unmount(void);
 bool sd_is_mounted(void);
 sd_status_t sd_get_status(void);

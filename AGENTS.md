@@ -83,7 +83,7 @@
    - **8 MB PSRAM 按场景流式加载**：严禁一次性加载全部资源；按关卡/场景用 `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` 加载（安全占用 ≤ 6.5 MB），切关先释放上一关内存；长音频/BGM 从 TF 卡环形缓冲流式播放；大量小图打成 `.pak` 单包减少 `fopen` 卡顿；缺资源包时给出中文提示不得崩溃。
 7. **ESP32-S3 双核 Xtensa 任务栈与 8 MB PSRAM 卸载规范（移植 C3 固件必检）**：
    - **任务栈余量**：双核 Xtensa ESP32-S3 的寄存器窗口保存帧显著大于单核 RISC-V ESP32-C3，严禁沿用 C3 的极限小栈：`CONFIG_FREERTOS_IDLE_TASK_STACKSIZE` 必须 **≥ 2048 B**，`CONFIG_ESP_MAIN_TASK_STACK_SIZE` **≥ 8192~16384 B**，常驻按键/串口/心跳/音频等业务任务栈 **≥ 4096 B**，含 LVGL/网络/日志打印的调度任务 **≥ 8192~12288 B**，防止开机或按键交互时触发栈溢出重启。
-   - **8 MB Octal PSRAM 卸载（防「内存不足」铁律）**：本机配有 8 MB Octal PSRAM，但 FreeRTOS 任务栈（如 `xTaskCreate` 申请 16~32 KB 语音/AI 任务栈）默认从内部 SRAM 分配。凡同时启用 Wi-Fi + BLE/TLS/LVGL/语音编解码的固件，**必须**在 `sdkconfig.defaults` 开启：`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048`、`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`、`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`、`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`（启用 BLE 时），并将非 DMA 的 LVGL 内存池、帧缓存和音频软缓冲改为 `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`（绝不能照搬 C3 代码把几十 KB 缓冲强绑 `MALLOC_CAP_INTERNAL`），避免 8 MB PSRAM 闲置而内部 SRAM 碎片化导致「内存不足」。
+   - **8 MB Octal PSRAM 卸载（防「内存不足」铁律）**：本机配有 8 MB Octal PSRAM，但 FreeRTOS 任务栈（如 `xTaskCreate` 申请 16~32 KB 语音/AI 任务栈）默认从内部 SRAM 分配。凡同时启用 Wi-Fi + BLE/TLS/LVGL/语音编解码的固件，**必须**在 `sdkconfig.defaults` 开启：`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048`、`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`、`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`、`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`（启用 BLE 时），并将非 DMA 的 LVGL 内存池、帧缓存和音频软缓冲改为 `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`（绝不能照搬 C3 代码把几十 KB 缓冲强绑 `MALLOC_CAP_INTERNAL`），避免 8 MB PSRAM 闲置而内部 SRAM 碎片化导致「内存不足」。**注意例外**：ESP32-S3 SDMMC 外设无法直接从 PSRAM 做 DMA，TF 卡读写/格式化缓冲须使用内部 DMA 内存（`MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL`）或 `CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n`，避免退化为 512 字节单扇区读写导致卡顿。
 
 ---
 

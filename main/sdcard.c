@@ -9,6 +9,10 @@
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "ff.h"
 #include "driver/sdmmc_host.h"
 #include "sdmmc_cmd.h"
@@ -62,14 +66,24 @@ esp_err_t sd_mount(void) {
     return ESP_OK;
 }
 
-esp_err_t sd_format_fat32(void) {
+static inline void put_le16(uint8_t *p, uint16_t v) {
+    p[0] = (uint8_t)(v & 0xFF);
+    p[1] = (uint8_t)((v >> 8) & 0xFF);
+}
+
+static inline void put_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v & 0xFF);
+    p[1] = (uint8_t)((v >> 8) & 0xFF);
+    p[2] = (uint8_t)((v >> 16) & 0xFF);
+    p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+// Fast DMA multi-sector FAT32 formatter (avoids ESP-IDF f_mkfs 4KB PSRAM fallback
+// which degraded to 512B single-sector CMD24 writes taking 3-6 minutes on 64GB+ cards).
+esp_err_t sd_format_fat32(sd_format_progress_cb_t cb) {
     sd_unmount();
 
-    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
-        .format_if_mount_failed = true,
-        .max_files = 6,
-        .allocation_unit_size = 64 * 1024,
-    };
+    if (cb) cb("正在识别内存卡容量...", 5);
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_DEFAULT;
@@ -86,19 +100,268 @@ esp_err_t sd_format_fat32(void) {
     slot_cfg.wp = GPIO_NUM_NC;
     slot_cfg.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
-    esp_err_t err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, &s_card);
+    sdmmc_card_t *card = calloc(1, sizeof(sdmmc_card_t));
+    if (!card) {
+        s_status = SD_STATUS_NO_CARD;
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t err = host.init();
     if (err != ESP_OK) {
-        s_card = NULL;
+        free(card);
         s_status = SD_STATUS_NO_CARD;
         return err;
     }
 
-    s_status = SD_STATUS_OK;
-    mkdir(OS_DIR_PATH, 0775);
-    mkdir(NVS_DIR_PATH, 0775);
-    mkdir("/sdcard/GAMES", 0775);
-    mkdir("/sdcard/APPS", 0775);
+    err = sdmmc_host_init_slot(host.slot, &slot_cfg);
+    if (err == ESP_OK) {
+        err = sdmmc_card_init(&host, card);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Fast format: sdmmc_card_init failed: %s", esp_err_to_name(err));
+        host.deinit();
+        free(card);
+        s_status = SD_STATUS_NO_CARD;
+        return err;
+    }
+
+    uint64_t total_sectors = card->csd.capacity;
+    uint32_t ss = card->csd.sector_size;
+    ESP_LOGI(TAG, "Fast FAT32 format '%s': %llu sectors (%.1f GB), ss=%lu",
+             card->cid.name, (unsigned long long)total_sectors,
+             ((double)total_sectors * (double)ss) / (1024.0 * 1024.0 * 1024.0),
+             (unsigned long)ss);
+
+    // Fallback to ESP-IDF f_mkfs only for tiny cards (< 260 MB) or non-512B sector size
+    if (ss != 512 || total_sectors < 540000ULL) {
+        host.deinit();
+        free(card);
+        if (cb) cb("正在格式化小容量内存卡...", 40);
+        esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
+            .format_if_mount_failed = true,
+            .max_files = 6,
+            .allocation_unit_size = 16 * 1024,
+        };
+        err = esp_vfs_fat_sdmmc_mount(SD_MOUNT_POINT, &host, &slot_cfg, &mount_cfg, &s_card);
+        if (err != ESP_OK) {
+            s_card = NULL;
+            s_status = SD_STATUS_NO_CARD;
+            return err;
+        }
+        s_status = SD_STATUS_OK;
+        mkdir(OS_DIR_PATH, 0775);
+        mkdir(NVS_DIR_PATH, 0775);
+        mkdir("/sdcard/GAMES", 0775);
+        mkdir("/sdcard/APPS", 0775);
+        return ESP_OK;
+    }
+
+    // Clamp partition to MBR 32-bit LBA max (~2 TB)
+    const uint32_t part_start = 8192; // 4 MiB aligned (optimal for SDXC erase blocks)
+    uint64_t usable = (total_sectors > 0xFFFFFF00ULL) ? 0xFFFFFF00ULL : total_sectors;
+    uint32_t part_sectors = (uint32_t)(usable - part_start);
+
+    // Select FAT32 cluster size (power-of-2 sectors, 1..128)
+    uint32_t sec_per_clus = 64; // 32 KB default
+    if (part_sectors <= 4194304U) {
+        sec_per_clus = 8;       // <= 2 GB: 4 KB clusters
+    } else if (part_sectors <= 16777216U) {
+        sec_per_clus = 16;      // <= 8 GB: 8 KB clusters
+    } else if (part_sectors <= 67108864U) {
+        sec_per_clus = 64;      // <= 32 GB: 32 KB clusters
+    } else {
+        sec_per_clus = 128;     // > 32 GB (64GB~2TB): 64 KB clusters (valid FAT32, 2x smaller FAT!)
+    }
+
+    uint32_t rsvd_sec = 32;
+    const uint32_t num_fats = 2;
+    uint32_t fat_sec = 0;
+    uint32_t total_clusters = 0;
+
+    while (1) {
+        rsvd_sec = 32;
+        uint32_t est_clst = (part_sectors - rsvd_sec) / sec_per_clus;
+        fat_sec = (uint32_t)((((uint64_t)est_clst + 2ULL) * 4ULL + 511ULL) / 512ULL);
+        uint32_t data_rel = rsvd_sec + num_fats * fat_sec;
+        uint32_t rem = data_rel % sec_per_clus;
+        if (rem != 0) {
+            rsvd_sec += (sec_per_clus - rem);
+            data_rel = rsvd_sec + num_fats * fat_sec;
+        }
+        total_clusters = (part_sectors - data_rel) / sec_per_clus;
+        if (total_clusters >= 65526U || sec_per_clus == 1) {
+            break;
+        }
+        sec_per_clus >>= 1;
+    }
+
+    // Allocate DMA-capable internal RAM buffer so SDMMC uses fast multi-sector CMD25 DMA bursts!
+    size_t buf_sectors = 64; // 32 KB DMA burst
+    uint8_t *buf = heap_caps_calloc(1, buf_sectors * 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) {
+        buf_sectors = 32;
+        buf = heap_caps_calloc(1, buf_sectors * 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    }
+    if (!buf) {
+        buf_sectors = 8;
+        buf = heap_caps_calloc(1, buf_sectors * 512, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    }
+    if (!buf) {
+        host.deinit();
+        free(card);
+        s_status = SD_STATUS_BAD_FS;
+        return ESP_ERR_NO_MEM;
+    }
+
+    ESP_LOGI(TAG, "FAT32 layout: start=%lu len=%lu spc=%lu rsvd=%lu fat=%lu clst=%lu burst=%u",
+             (unsigned long)part_start, (unsigned long)part_sectors,
+             (unsigned long)sec_per_clus, (unsigned long)rsvd_sec,
+             (unsigned long)fat_sec, (unsigned long)total_clusters,
+             (unsigned)buf_sectors);
+
+    // 1. Wipe potential stale GPT header/table (sectors 1..33)
+    memset(buf, 0, buf_sectors * 512);
+    size_t gpt_wipe = (33 <= buf_sectors) ? 33 : buf_sectors;
+    err = sdmmc_write_sectors(card, buf, 1, gpt_wipe);
+    if (err != ESP_OK) goto fmt_fail;
+
+    // 2. Write MBR (sector 0) with single FAT32 LBA (0x0C) partition
+    memset(buf, 0, 512);
+    uint8_t *pte = buf + 446;
+    pte[0] = 0x00;
+    pte[1] = 0xFE; pte[2] = 0xFF; pte[3] = 0xFF;
+    pte[4] = 0x0C; // FAT32 LBA
+    pte[5] = 0xFE; pte[6] = 0xFF; pte[7] = 0xFF;
+    put_le32(pte + 8, part_start);
+    put_le32(pte + 12, part_sectors);
+    buf[510] = 0x55;
+    buf[511] = 0xAA;
+    err = sdmmc_write_sectors(card, buf, 0, 1);
+    if (err != ESP_OK) goto fmt_fail;
+
+    // 3. Zero reserved area (part_start .. part_start + rsvd_sec - 1)
+    memset(buf, 0, buf_sectors * 512);
+    for (uint32_t s = 0; s < rsvd_sec; ) {
+        size_t n = (rsvd_sec - s > buf_sectors) ? buf_sectors : (rsvd_sec - s);
+        err = sdmmc_write_sectors(card, buf, part_start + s, n);
+        if (err != ESP_OK) goto fmt_fail;
+        s += (uint32_t)n;
+    }
+
+    // 4. Write FAT32 VBR (part_start + 0) & Backup VBR (part_start + 6)
+    memset(buf, 0, 512);
+    buf[0] = 0xEB; buf[1] = 0x58; buf[2] = 0x90;
+    memcpy(buf + 3, "MSDOS5.0", 8);
+    put_le16(buf + 11, 512);
+    buf[13] = (uint8_t)sec_per_clus;
+    put_le16(buf + 14, (uint16_t)rsvd_sec);
+    buf[16] = (uint8_t)num_fats;
+    put_le16(buf + 17, 0);
+    put_le16(buf + 19, 0);
+    buf[21] = 0xF8;
+    put_le16(buf + 22, 0);
+    put_le16(buf + 24, 63);
+    put_le16(buf + 26, 255);
+    put_le32(buf + 28, part_start);
+    put_le32(buf + 32, part_sectors);
+    put_le32(buf + 36, fat_sec);
+    put_le16(buf + 40, 0);
+    put_le16(buf + 42, 0);
+    put_le32(buf + 44, 2); // Root dir cluster = 2
+    put_le16(buf + 48, 1); // FSINFO sector = 1
+    put_le16(buf + 50, 6); // Backup VBR sector = 6
+    buf[64] = 0x80;
+    buf[66] = 0x29;
+    put_le32(buf + 67, (uint32_t)(esp_timer_get_time() ^ 0x4D423533ULL));
+    memcpy(buf + 71, "MAGICBOX   ", 11);
+    memcpy(buf + 82, "FAT32   ", 8);
+    buf[510] = 0x55;
+    buf[511] = 0xAA;
+    err = sdmmc_write_sectors(card, buf, part_start + 0, 1);
+    if (err != ESP_OK) goto fmt_fail;
+    err = sdmmc_write_sectors(card, buf, part_start + 6, 1);
+    if (err != ESP_OK) goto fmt_fail;
+
+    // 5. Write FSINFO (part_start + 1) & Backup FSINFO (part_start + 7)
+    memset(buf, 0, 512);
+    put_le32(buf + 0, 0x41615252U);
+    put_le32(buf + 484, 0x61417272U);
+    put_le32(buf + 488, total_clusters - 1);
+    put_le32(buf + 492, 3);
+    buf[510] = 0x55;
+    buf[511] = 0xAA;
+    err = sdmmc_write_sectors(card, buf, part_start + 1, 1);
+    if (err != ESP_OK) goto fmt_fail;
+    err = sdmmc_write_sectors(card, buf, part_start + 7, 1);
+    if (err != ESP_OK) goto fmt_fail;
+
+    // 6. Initialize FAT1, FAT2, and Root Directory Cluster 2 with fast DMA bursts + progress bar
+    uint32_t total_work = num_fats * fat_sec + sec_per_clus;
+    uint32_t done_work = 0;
+    int last_pct = 5;
+    uint32_t burst_cnt = 0;
+    if (cb) cb("正在格式化内存卡为 FAT32...", 10);
+
+    memset(buf, 0, buf_sectors * 512);
+    uint32_t cur_lba = part_start + rsvd_sec;
+    for (uint32_t f = 0; f < num_fats; f++) {
+        put_le32(buf + 0, 0x0FFFFFF8U); // FAT[0] media
+        put_le32(buf + 4, 0x0FFFFFFFU); // FAT[1] EOC
+        put_le32(buf + 8, 0x0FFFFFFFU); // FAT[2] root directory EOC
+        uint32_t rem = fat_sec;
+        bool first_chunk = true;
+        while (rem > 0) {
+            size_t n = (rem > buf_sectors) ? buf_sectors : rem;
+            err = sdmmc_write_sectors(card, buf, cur_lba, n);
+            if (err != ESP_OK) goto fmt_fail;
+            if (first_chunk) {
+                memset(buf, 0, 16);
+                first_chunk = false;
+            }
+            cur_lba += (uint32_t)n;
+            rem -= (uint32_t)n;
+            done_work += (uint32_t)n;
+            burst_cnt++;
+            if ((burst_cnt & 3U) == 0) {
+                vTaskDelay(1);
+            }
+            int pct = 10 + (int)(((uint64_t)done_work * 84ULL) / (total_work > 0 ? total_work : 1));
+            if (pct >= last_pct + 2 && cb) {
+                last_pct = pct;
+                cb("正在格式化内存卡为 FAT32...", pct);
+            }
+        }
+    }
+
+    // Zero root directory cluster 2
+    for (uint32_t rem = sec_per_clus; rem > 0; ) {
+        size_t n = (rem > buf_sectors) ? buf_sectors : rem;
+        err = sdmmc_write_sectors(card, buf, cur_lba, n);
+        if (err != ESP_OK) goto fmt_fail;
+        cur_lba += (uint32_t)n;
+        rem -= (uint32_t)n;
+    }
+
+    free(buf);
+    host.deinit();
+    free(card);
+
+    if (cb) cb("正在挂载并初始化目录...", 96);
+    err = sd_mount();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Fast format: post-format sd_mount failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "Fast FAT32 format complete and mounted OK!");
     return ESP_OK;
+
+fmt_fail:
+    ESP_LOGE(TAG, "Fast format write failed: %s", esp_err_to_name(err));
+    free(buf);
+    host.deinit();
+    free(card);
+    s_status = SD_STATUS_BAD_FS;
+    return err;
 }
 
 void sd_unmount(void) {

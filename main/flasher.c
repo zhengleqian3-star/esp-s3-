@@ -212,7 +212,8 @@ esp_err_t flasher_switch_os(const char *os_filename,
         return err;
     }
 
-    uint8_t *buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_8BIT);
+    uint8_t *buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_8BIT);
     if (!buf) {
         esp_ota_abort(ota_handle);
         fclose(f);
@@ -307,7 +308,8 @@ esp_err_t flasher_backup_current_os(const char *dst_filename,
         return ESP_FAIL;
     }
 
-    uint8_t *buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_8BIT);
+    uint8_t *buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) buf = heap_caps_malloc(CHUNK_SIZE, MALLOC_CAP_8BIT);
     if (!buf) {
         fclose(f);
         snprintf(err_msg, err_msg_len, "内存不足");

@@ -37,6 +37,7 @@ static battery_info_t s_bat = {0};
 static int s_chg_anim = 0;
 
 static volatile bool s_need_reload = false;
+static bool s_format_failed_once = false;
 static volatile bool s_usb_prog_dirty = false;
 static volatile int s_usb_prog_pct = 0;
 static char s_usb_prog_stage[64] = {0};
@@ -445,16 +446,21 @@ static void reload_sd(bool force_remount) {
     if (force_remount || !sd_is_mounted()) {
         sd_unmount();
         sd_mount();
+        if (sd_get_status() == SD_STATUS_NO_CARD) {
+            s_format_failed_once = false;
+        }
         // Auto-format new / exFAT / unformatted TF card to FAT32 automatically!
-        if (!sd_is_mounted() && sd_get_status() == SD_STATUS_BAD_FS) {
+        if (!sd_is_mounted() && sd_get_status() == SD_STATUS_BAD_FS && !s_format_failed_once) {
             snprintf(s_prog_title, sizeof(s_prog_title), "自动格式化新卡");
-            on_flash_progress("正在格式化内存卡为 FAT32...", 35);
-            if (sd_format_fat32() == ESP_OK) {
+            on_flash_progress("正在准备格式化 FAT32...", 2);
+            if (sd_format_fat32(on_flash_progress) == ESP_OK) {
                 just_formatted = true;
+                s_format_failed_once = false;
                 on_flash_progress("已自动转换为 FAT32", 100);
-                vTaskDelay(pdMS_TO_TICKS(700));
+                vTaskDelay(pdMS_TO_TICKS(500));
             } else {
-                show_message("格式化失败", "请检查内存卡后重试", COL_RED_ALERT);
+                s_format_failed_once = true;
+                show_message("格式化失败", "请检查内存卡后按B键重试", COL_RED_ALERT);
             }
         }
     }
@@ -967,6 +973,7 @@ void app_main(void) {
             sel = (sel + 1) % total;
         } else if (ev == INPUT_ALT) {
             battery_read(&s_bat);
+            s_format_failed_once = false;
             reload_sd(true);
             sel = 0;
             scroll = 0;

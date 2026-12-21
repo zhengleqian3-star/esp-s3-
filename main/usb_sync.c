@@ -118,7 +118,8 @@ static void handle_put_common(const char *full_path, const char *os_hist_name, u
     }
 
     const size_t max_chunk = 8192;
-    uint8_t *buf = heap_caps_malloc(max_chunk, MALLOC_CAP_8BIT);
+    uint8_t *buf = heap_caps_malloc(max_chunk, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (!buf) buf = heap_caps_malloc(max_chunk, MALLOC_CAP_8BIT);
     if (!buf) {
         fclose(f);
         usb_write_str("ERR OOM\n");
@@ -249,8 +250,8 @@ static void usb_sync_task(void *arg) {
             usb_write_str("MB_PONG\n");
         } else if (strcmp(line, "MB_FORMAT") == 0) {
             s_busy = true;
-            if (s_prog_cb) s_prog_cb("正在格式化内存卡为 FAT32...", 50);
-            esp_err_t err = sd_format_fat32();
+            if (s_prog_cb) s_prog_cb("正在准备格式化 FAT32...", 2);
+            esp_err_t err = sd_format_fat32(s_prog_cb);
             s_busy = false;
             if (err == ESP_OK) {
                 usb_write_str("MB_OK\n");
