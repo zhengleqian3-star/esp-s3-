@@ -94,7 +94,7 @@ def read_line(ser: serial.Serial, timeout: float = 10.0) -> str:
     return ""
 
 
-def ping(ser: serial.Serial, retries: int = 20) -> bool:
+def ping(ser: serial.Serial, retries: int = 60) -> bool:
     ser.reset_input_buffer()
     for _ in range(retries):
         ser.write(b"MB_PING\n")

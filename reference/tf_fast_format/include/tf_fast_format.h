@@ -32,6 +32,14 @@ esp_err_t tf_backup_running_os_if_empty(const char *mount_point,
                                         tf_format_progress_cb_t cb, void *ctx,
                                         char *out_filename, size_t out_len);
 
+// Mutex-protected shared /sdcard lifecycle for firmwares where multiple subsystems
+// (e.g. avatar/profile storage + TF魔盒应用 + power standby) share one mount point.
+tf_mount_result_t tf_shared_mount(const char *mount_point, int max_files, bool probe_existing);
+void tf_shared_unmount(const char *mount_point);
+sdmmc_card_t *tf_shared_card(void);
+esp_err_t tf_shared_format(const char *mount_point, int max_files,
+                           tf_format_progress_cb_t cb, void *ctx);
+
 #ifdef __cplusplus
 }
 #endif

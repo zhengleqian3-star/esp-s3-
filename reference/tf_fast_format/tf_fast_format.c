@@ -9,6 +9,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
@@ -437,4 +438,62 @@ esp_err_t tf_backup_running_os_if_empty(const char *mount_point,
     }
     if (cb) cb("系统备份完成", 100, ctx);
     return ESP_OK;
+}
+
+static StaticSemaphore_t s_shared_mtx_buf;
+static SemaphoreHandle_t s_shared_mtx = NULL;
+static sdmmc_card_t *s_shared_card = NULL;
+static portMUX_TYPE s_shared_init_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static SemaphoreHandle_t shared_lock(void) {
+    portENTER_CRITICAL(&s_shared_init_mux);
+    if (!s_shared_mtx) s_shared_mtx = xSemaphoreCreateRecursiveMutexStatic(&s_shared_mtx_buf);
+    SemaphoreHandle_t m = s_shared_mtx;
+    portEXIT_CRITICAL(&s_shared_init_mux);
+    return m;
+}
+
+tf_mount_result_t tf_shared_mount(const char *mount_point, int max_files, bool probe_existing) {
+    SemaphoreHandle_t m = shared_lock();
+    xSemaphoreTakeRecursive(m, portMAX_DELAY);
+    if (s_shared_card) {
+        if (!probe_existing || sdmmc_get_status(s_shared_card) == ESP_OK) {
+            xSemaphoreGiveRecursive(m);
+            return TF_MOUNT_OK;
+        }
+        esp_vfs_fat_sdcard_unmount(mount_point, s_shared_card);
+        s_shared_card = NULL;
+    }
+    tf_mount_result_t r = tf_sd_mount_checked(mount_point, max_files, &s_shared_card);
+    if (r != TF_MOUNT_OK) s_shared_card = NULL;
+    xSemaphoreGiveRecursive(m);
+    return r;
+}
+
+void tf_shared_unmount(const char *mount_point) {
+    SemaphoreHandle_t m = shared_lock();
+    xSemaphoreTakeRecursive(m, portMAX_DELAY);
+    if (s_shared_card) {
+        esp_vfs_fat_sdcard_unmount(mount_point, s_shared_card);
+        s_shared_card = NULL;
+    }
+    xSemaphoreGiveRecursive(m);
+}
+
+sdmmc_card_t *tf_shared_card(void) {
+    return s_shared_card;
+}
+
+esp_err_t tf_shared_format(const char *mount_point, int max_files,
+                           tf_format_progress_cb_t cb, void *ctx) {
+    SemaphoreHandle_t m = shared_lock();
+    xSemaphoreTakeRecursive(m, portMAX_DELAY);
+    if (s_shared_card) {
+        esp_vfs_fat_sdcard_unmount(mount_point, s_shared_card);
+        s_shared_card = NULL;
+    }
+    esp_err_t err = tf_fast_format_fat32(mount_point, max_files, cb, ctx, &s_shared_card);
+    if (err != ESP_OK) s_shared_card = NULL;
+    xSemaphoreGiveRecursive(m);
+    return err;
 }
