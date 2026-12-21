@@ -52,9 +52,11 @@ esp_err_t sd_mount(void) {
 
     s_status = SD_STATUS_OK;
 
-    // Ensure /sdcard/OS and /sdcard/OS/.nvs exist
+    // Ensure /sdcard/OS, /sdcard/OS/.nvs, /sdcard/GAMES, /sdcard/APPS exist
     mkdir(OS_DIR_PATH, 0775);
     mkdir(NVS_DIR_PATH, 0775);
+    mkdir("/sdcard/GAMES", 0775);
+    mkdir("/sdcard/APPS", 0775);
 
     ESP_LOGI(TAG, "SD mounted: %s", s_card->cid.name);
     return ESP_OK;
@@ -94,6 +96,8 @@ esp_err_t sd_format_fat32(void) {
     s_status = SD_STATUS_OK;
     mkdir(OS_DIR_PATH, 0775);
     mkdir(NVS_DIR_PATH, 0775);
+    mkdir("/sdcard/GAMES", 0775);
+    mkdir("/sdcard/APPS", 0775);
     return ESP_OK;
 }
 

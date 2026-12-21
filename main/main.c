@@ -15,6 +15,9 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_ota_ops.h"
+#include "esp_partition.h"
+#include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 
 static const char *TAG = "toy_os";
@@ -371,13 +374,68 @@ static void show_message(const char *title, const char *msg, uint16_t accent_col
     }
 }
 
+static void backup_current_os_to_fresh_card(void) {
+    char out_name[64] = "01_CurrentOS.bin";
+    const esp_partition_t *ota0 = esp_partition_find_first(
+        ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, NULL);
+    if (ota0) {
+        esp_app_desc_t desc;
+        if (esp_ota_get_partition_description(ota0, &desc) == ESP_OK && desc.project_name[0]) {
+            char clean[32];
+            int k = 0;
+            for (int i = 0; desc.project_name[i] && k < 24; i++) {
+                char c = desc.project_name[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '-' || c == '_') {
+                    clean[k++] = c;
+                }
+            }
+            clean[k] = '\0';
+            if (clean[0]) {
+                snprintf(out_name, sizeof(out_name), "01_%s.bin", clean);
+            }
+        }
+    }
+    snprintf(s_prog_title, sizeof(s_prog_title), "正在备份系统");
+    char err_msg[96] = {0};
+    if (flasher_backup_current_os(out_name, on_flash_progress, err_msg, sizeof(err_msg)) == ESP_OK) {
+        sd_write_active_os(out_name);
+        disp_clear_grid();
+        draw_header("格式化成功");
+        disp_draw_card(8, 76, LCD_H_RES - 16, 120, COL_CARD_BG, true);
+        disp_fill_rect(10, 78, 6, 116, COL_LIME);
+        disp_draw_utf8(24, 96, "已自动转换为 FAT32", COL_INK, LCD_H_RES - 40);
+        disp_draw_utf8(24, 126, "已自动备份当前系统到新卡", COL_MUTED_INK, LCD_H_RES - 40);
+        disp_draw_utf8(24, 156, out_name, COL_INK, LCD_H_RES - 40);
+        disp_flush();
+        vTaskDelay(pdMS_TO_TICKS(1200));
+    }
+}
+
 static void reload_sd(bool force_remount) {
+    bool just_formatted = false;
     if (force_remount || !sd_is_mounted()) {
         sd_unmount();
         sd_mount();
+        // Auto-format new / exFAT / unformatted TF card to FAT32 automatically!
+        if (!sd_is_mounted() && sd_get_status() == SD_STATUS_BAD_FS) {
+            snprintf(s_prog_title, sizeof(s_prog_title), "自动格式化新卡");
+            on_flash_progress("正在格式化内存卡为 FAT32...", 35);
+            if (sd_format_fat32() == ESP_OK) {
+                just_formatted = true;
+                on_flash_progress("已自动转换为 FAT32", 100);
+                vTaskDelay(pdMS_TO_TICKS(700));
+            } else {
+                show_message("格式化失败", "请检查内存卡后重试", COL_RED_ALERT);
+            }
+        }
     }
     if (sd_is_mounted()) {
         s_os_count = sd_scan_os_list(s_os_list, MAX_OS_ITEMS);
+        if (just_formatted && s_os_count == 0) {
+            backup_current_os_to_fresh_card();
+            s_os_count = sd_scan_os_list(s_os_list, MAX_OS_ITEMS);
+        }
         s_fav_count = sd_fav_load(s_fav_list, MAX_OS_ITEMS);
         sd_read_active_os(s_active_os, sizeof(s_active_os));
         s_sd_space_ok = sd_get_space_info(&s_sd_used, &s_sd_free, &s_sd_total);
@@ -837,15 +895,29 @@ void app_main(void) {
             render_menu(sel, scroll);
         }
 
-        // Refresh battery every 2 seconds & animate smartphone charging bar every 450 ms
+        // Refresh battery every 2 seconds, auto-detect hot-inserted TF card, & animate charging bar
         int64_t now_us = esp_timer_get_time();
         if (!usb_sync_is_busy() && (now_us - last_bat_us) >= 2000000LL) {
             last_bat_us = now_us;
+            bool redraw = false;
+            if (!sd_is_mounted()) {
+                reload_sd(true);
+                if (sd_is_mounted()) {
+                    sd_renumber_os_list();
+                    reload_sd(false);
+                    sel = 0;
+                    scroll = 0;
+                    redraw = true;
+                }
+            }
             battery_info_t nb;
             battery_read(&nb);
             if (nb.percent != s_bat.percent || nb.charging != s_bat.charging ||
                 nb.is_full != s_bat.is_full || nb.valid != s_bat.valid) {
                 s_bat = nb;
+                redraw = true;
+            }
+            if (redraw) {
                 render_menu(sel, scroll);
             }
         } else if (!usb_sync_is_busy() && s_bat.valid && s_bat.charging && !s_bat.is_full &&
