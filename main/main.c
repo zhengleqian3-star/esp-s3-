@@ -780,6 +780,27 @@ void app_main(void) {
     input_wait_release_all();
 
     reload_sd(true);
+
+    // Check one-shot direct-switch request written by an OS's "TF魔盒应用" (/sdcard/OS/.auto_boot)
+    if (sd_is_mounted()) {
+        FILE *af = fopen("/sdcard/OS/.auto_boot", "r");
+        if (af) {
+            char auto_target[MAX_OS_NAME] = {0};
+            if (fgets(auto_target, sizeof(auto_target), af)) {
+                size_t len = strlen(auto_target);
+                while (len > 0 && (auto_target[len - 1] == '\r' || auto_target[len - 1] == '\n' || auto_target[len - 1] == ' ')) {
+                    auto_target[--len] = '\0';
+                }
+            }
+            fclose(af);
+            remove("/sdcard/OS/.auto_boot");
+            if (auto_target[0] && !strstr(auto_target, "..") && !strchr(auto_target, '/') && !strchr(auto_target, '\\')) {
+                ESP_LOGI(TAG, "Auto-boot request from TF魔盒应用 -> %s", auto_target);
+                do_switch_os_now(auto_target);
+            }
+        }
+    }
+
     usb_sync_init(on_usb_progress, on_usb_reload);
 
     int sel = 0;
