@@ -54,7 +54,7 @@
      - 除写入 `/sdcard/OS/AUTOBOOT.TXT` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；
      - **NVS 独立存档按「去编号核心名」绑定**：魔盒启动器切系统时自动将 24 KB `nvs` 分区按去前缀核心名备份/恢复至 `/sdcard/OS/.nvs/<核心名>.nvs`（如 `01_PassportOS.bin`、`04_PassportOS.bin` 统一绑定 `PassportOS.nvs`），确保删除其他固件自动重排编号后**绝不丢失 Wi-Fi 与文本资料**；
      - **严禁依赖私有 Flash `storage` / `spiffs` 分区存用户资料**：16 MB 多系统分区表仅提供 `nvs (24 KB)`、`ota_0 (14 MB)`、`launcher (1.6 MB)`，**无 Flash SPIFFS `storage` 分区**！所有超过 NVS 容量的文件（头像、名片图片、录音、存档、大资源）**必须存到 TF 卡 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/<game_id>/`**，否则掉电或跨系统切换后无法保存；
-     - **文件名编码规范**：`/sdcard/OS/` 下 `.bin` 镜像文件名一律保持**纯 ASCII**（如 `01_PassportOS.bin`），避免不同固件 FATFS `ANSI_OEM` / `UTF-8` 编码不一致导致乱码或直切失效；中文展示名由魔盒启动器映射显示（`main/main.c` + `gen_cn_font.py`）；
+     - **文件名编码与统一展示名规范**：`/sdcard/OS/` 下 `.bin` 镜像文件名一律保持**纯 ASCII**（如 `01_PassportOS.bin`），避免不同固件 FATFS 编码不一致导致乱码或直切失效；魔盒启动器与各固件「TF魔盒应用」统一调用 `tf_format_os_display_name()` 渲染完全一致的中文展示名（`01 AI护照多宝箱`、`02 直播电视`、`03 工作工具箱`、`04 对讲机`，写入 `AUTOBOOT.TXT` 仍保留原 ASCII 文件名）；
      - **删除固件体验规范**：在魔盒启动器删除固件后必须自动重排编号并**停留在启动器列表页**，不得自动跳出进入系统；USB 协议同时支持 `MB_LIST <子目录>` 与 `MB_DEL <相对路径>`。
 3. **电池电量与充电状态检测（强制标配）**：
    - 状态栏或系统页必须实时显示电池电量百分比与充电状态，严格使用 Badge-5 LCD v2 实测引脚（参考 [main/battery.c](main/battery.c)）：

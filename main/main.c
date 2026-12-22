@@ -214,15 +214,19 @@ static void format_os_display_name(const char *filename, char *out, size_t out_l
         cn = "AI护照多宝箱";
     } else if (strcasecmp(core, "BadgeTV") == 0) {
         cn = "直播电视";
-    } else if (strcasecmp(core, "PassportAIO") == 0 || strcasecmp(core, "AIPassport") == 0) {
+    } else if (strcasecmp(core, "PassportAIO") == 0 || strcasecmp(core, "AIPassport") == 0 ||
+               strcasecmp(core, "passport_device") == 0) {
         cn = "工作工具箱";
-    } else if (strcasecmp(core, "BuddyRadar") == 0 || strcasecmp(core, "buddyrradar") == 0) {
+    } else if (strcasecmp(core, "BuddyRadar") == 0 || strcasecmp(core, "buddyrradar") == 0 ||
+               strcasecmp(core, "nearby_s3") == 0) {
         cn = "对讲机";
     }
     if (cn) {
-        snprintf(out, out_len, "%s%s", prefix, cn);
+        snprintf(out, out_len, "%.6s%s", prefix, cn);
+    } else if (prefix[0]) {
+        snprintf(out, out_len, "%.6s%.80s", prefix, core);
     } else {
-        snprintf(out, out_len, "%s", base);
+        snprintf(out, out_len, "%.88s", base);
     }
 }
 

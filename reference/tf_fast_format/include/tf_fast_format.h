@@ -40,6 +40,11 @@ sdmmc_card_t *tf_shared_card(void);
 esp_err_t tf_shared_format(const char *mount_point, int max_files,
                            tf_format_progress_cb_t cb, void *ctx);
 
+// Format an OS firmware filename under /sdcard/OS/ (e.g. "01_PassportOS.bin") into the exact
+// same human-readable Chinese display name shown by MagicBox Launcher (e.g. "01 AI护照多宝箱").
+// Always keep the original filename when writing /sdcard/OS/AUTOBOOT.TXT.
+void tf_format_os_display_name(const char *filename, char *out, size_t out_len);
+
 #ifdef __cplusplus
 }
 #endif

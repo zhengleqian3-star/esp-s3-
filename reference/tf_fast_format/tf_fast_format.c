@@ -497,3 +497,40 @@ esp_err_t tf_shared_format(const char *mount_point, int max_files,
     xSemaphoreGiveRecursive(m);
     return err;
 }
+
+void tf_format_os_display_name(const char *filename, char *out, size_t out_len) {
+    if (!filename || !out || out_len == 0) return;
+    char base[96];
+    snprintf(base, sizeof(base), "%s", filename);
+    size_t nlen = strlen(base);
+    if (nlen > 4 && strcasecmp(base + nlen - 4, ".bin") == 0) {
+        base[nlen - 4] = '\0';
+    }
+    char prefix[8] = {0};
+    const char *core = base;
+    if (base[0] >= '0' && base[0] <= '9' &&
+        base[1] >= '0' && base[1] <= '9' &&
+        base[2] == '_') {
+        snprintf(prefix, sizeof(prefix), "%c%c ", base[0], base[1]);
+        core = base + 3;
+    }
+    const char *cn = NULL;
+    if (strcasecmp(core, "PassportOS") == 0 || strcasecmp(core, "passport-os") == 0) {
+        cn = "AI护照多宝箱";
+    } else if (strcasecmp(core, "BadgeTV") == 0) {
+        cn = "直播电视";
+    } else if (strcasecmp(core, "PassportAIO") == 0 || strcasecmp(core, "AIPassport") == 0 ||
+               strcasecmp(core, "passport_device") == 0) {
+        cn = "工作工具箱";
+    } else if (strcasecmp(core, "BuddyRadar") == 0 || strcasecmp(core, "buddyrradar") == 0 ||
+               strcasecmp(core, "nearby_s3") == 0) {
+        cn = "对讲机";
+    }
+    if (cn) {
+        snprintf(out, out_len, "%.6s%s", prefix, cn);
+    } else if (prefix[0]) {
+        snprintf(out, out_len, "%.6s%.80s", prefix, core);
+    } else {
+        snprintf(out, out_len, "%.88s", base);
+    }
+}
