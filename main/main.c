@@ -224,6 +224,12 @@ static void format_os_display_name(const char *filename, char *out, size_t out_l
                strcasecmp(core, "ai-passport-xiaozhi-custom") == 0 ||
                strcasecmp(core, "trae_card") == 0) {
         cn = "小智AI对话机器人";
+    } else if (strcasecmp(core, "GyroTank") == 0 || strcasecmp(core, "gyro-tank") == 0 ||
+               strcasecmp(core, "orbit-guard") == 0) {
+        cn = "陀螺坦克";
+    } else if (strcasecmp(core, "DeliveryWife") == 0 || strcasecmp(core, "BaoliMotuo") == 0 ||
+               strcasecmp(core, "volt_run") == 0) {
+        cn = "靠送外卖养娇妻";
     }
     if (cn) {
         snprintf(out, out_len, "%.6s%s", prefix, cn);
