@@ -220,6 +220,10 @@ static void format_os_display_name(const char *filename, char *out, size_t out_l
     } else if (strcasecmp(core, "BuddyRadar") == 0 || strcasecmp(core, "buddyrradar") == 0 ||
                strcasecmp(core, "nearby_s3") == 0) {
         cn = "对讲机";
+    } else if (strcasecmp(core, "XiaoZhi") == 0 || strcasecmp(core, "xiaozhi-custom") == 0 ||
+               strcasecmp(core, "ai-passport-xiaozhi-custom") == 0 ||
+               strcasecmp(core, "trae_card") == 0) {
+        cn = "小智AI对话机器人";
     }
     if (cn) {
         snprintf(out, out_len, "%.6s%s", prefix, cn);
