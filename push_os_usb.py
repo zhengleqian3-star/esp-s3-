@@ -108,17 +108,27 @@ def open_serial_no_reset(port: str, timeout: float = 0.2) -> serial.Serial:
 
 
 def ping(ser: serial.Serial, retries: int = 12) -> bool:
-    ser.reset_input_buffer()
-    for _ in range(retries):
-        ser.write(b"MB_PING\n")
-        ser.flush()
-        for _ in range(10):
-            line = read_line(ser, timeout=0.5)
-            if line == "MB_PONG":
-                return True
-            if not line:
-                break
-    return False
+    old_wt = ser.write_timeout
+    try:
+        ser.write_timeout = 0.5
+        ser.reset_input_buffer()
+        for _ in range(retries):
+            ser.write(b"MB_PING\n")
+            ser.flush()
+            for _ in range(10):
+                line = read_line(ser, timeout=0.5)
+                if line == "MB_PONG":
+                    return True
+                if not line:
+                    break
+        return False
+    except (serial.SerialTimeoutException, serial.SerialException):
+        return False
+    finally:
+        try:
+            ser.write_timeout = old_wt
+        except Exception:
+            pass
 
 
 def format_sd(ser: serial.Serial):
