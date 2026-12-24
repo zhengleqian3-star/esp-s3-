@@ -16,6 +16,24 @@ CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
 CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+
+# LVGL 9 严禁 BUILTIN_MALLOC 占内部 SRAM，必须改用 CLIB 进 PSRAM：
+# CONFIG_LV_USE_BUILTIN_MALLOC is not set
+# CONFIG_LV_USE_CLIB_MALLOC=y
+
+# 开启 SPIRAM_TRY_ALLOCATE_WIFI_LWIP 后必须成套放大 Wi-Fi 缓冲（防 WIFI_RX_BA_WIN 编译报错）：
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_RX_BA_WIN=12
+CONFIG_ESP_WIFI_MGMT_SBUF_NUM=12
+
+# TF 卡 FATFS 长文件名与内部 DMA 缓冲（防退化 512B 单扇区卡顿）：
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n
 
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
@@ -23,24 +41,24 @@ CONFIG_PARTITION_TABLE_OFFSET=0x8000
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 ```
-直接复制本仓库根目录的 `partitions.csv` 到目标工程。
+直接复制本仓库根目录的 `partitions.csv` 覆盖目标工程旧分区表；每次修改 `sdkconfig.defaults` 后务必**删除旧 `sdkconfig`** 再编译，否则新默认配置不会生效。
 
 ---
 
 ## 2. 硬件适配清单
 参照 [docs/hardware-spec.md](hardware-spec.md) 替换目标工程的板级驱动：
 1. **显示**：`SPI2_HOST`（`MOSI=9, SCLK=10, CS=11, DC=12, RST=46, BL=14`）+ 11 组厂商寄存器 + 内部 RAM DMA 缓冲中转。
-2. **输入**：将原工程按键映射到 `ENC_A=38, ENC_B=40`（`±4` 脉冲一步）、`OK=39`、`A=1`、`B=48`。
+2. **输入**：将原工程按键映射到 `ENC_A=38, ENC_B=40`（**1 kHz `esp_timer` 采样、`±4` 一步 + ~65 ms 防连跳冷却**；实测 `QDEC_TABLE` 极性 `+4 = 逆时针 UP/Vol+`，`-4 = 顺时针 DOWN/Vol-`，切勿写反）、`OK=39`、`A=1`、`B=48`。A 长按 2s 休眠与 B 长按 5s 回启动器必须在独立 FreeRTOS 任务（栈 ≥ 4096 B）中执行，严禁阻塞 `esp_timer` 回调。
 3. **音频**：若使用 ES8311，配置 `I2C0 (SDA=5, SCL=15, 0x18)`、`I2S0 (MCLK=16, BCLK=8, WS=17, DOUT=6, DIN=18)` 与功放 `GPIO 3`。
 3.5 **六轴 IMU（QMI8658A，可选体感/摇一摇/计步）**：挂在独立 **`I2C_NUM_1`**（`SCL=41, SDA=44`，7 位地址 `0x6A`，`WHO_AM_I=0x05`，`INT1=GPIO 2`），勿与音频 `I2C0 (5/15)` 混用。
 3.6 **震动马达（触觉反馈 / 游戏震动 / 闹钟提醒）**：`GPIO 4`（N-MOSFET 驱动，**高电平有效**，支持直接高低电平或 LEDC PWM 调强弱，如 20~40 ms 短促按键触感；开机与休眠前必须拉低 `GPIO 4 = 0`）。
-4. **电池电量与手机式充电效果（强制，防乱跳与防拔线误判规范）**：直接复用或参照 [main/battery.c](../main/battery.c) 初始化 `GPIO 7`（`ADC1_CHANNEL_6`，12-bit，12 dB 衰减，Curve-Fitting 校准，1:1 分压 `Vbat = Vadc × 2`）与 `GPIO 42`（TP4056 `STDBY` 充满脚，低电平表示充满 = `100%`；本板未接 `VDDUSB` 与 `CHRG` 脚）。**采样与防抖**：必须跨时间分散采样 ≥ 32 点（每点间隔 200 µs）去首尾 25% 极值 + EMA 低通滤波 + 带载锂电曲线（3.35V~4.12V）+ 放电单调防反弹，严禁瞬时电压直出百分比。**插拔与充电检测**：检测电脑 USB 必须比对 `USB_SERIAL_JTAG.fram_num.sof_frame_index` 在采样窗口前后是否递增（**禁用**拔线会锁死 `true` 的 `usb_serial_jtag_is_connected()`），拔线瞬间重置电压低点；充电态 = `GPIO 42 == 0` || `USB SOF 递增` || `电压抬升 ≥ 60 mV`（适配纯手机充电头），**严禁**用 `>= 4.14 V` 等静态电压猜充电（会导致满电拔线后闪电不灭）。**充电 UI 效果**：充电中状态栏显示**闪电（⚡）+ 绿色流动填充条**（参考 [main/main.c](../main/main.c)），充满定格满格绿 `100%`，拔线 2 秒内灭闪电，电量 `≤ 20%` 切红色低电警示。
+4. **电池电量（百分比内嵌胶囊）与手机式充电效果（强制）**：直接复用或参照 [main/battery.c](../main/battery.c) 初始化 `GPIO 7`（`ADC1_CHANNEL_6`，12-bit，12 dB 衰减，Curve-Fitting 校准，实测分压补偿 `Vbat = Vadc × 2 × 1016 / 1000`）与 `GPIO 42`（TP4056 `STDBY` 充满脚，低电平表示充满 = `100%`；本板未接 `VDDUSB` 与 `CHRG` 脚）。**采样与防抖**：必须跨时间分散采样 ≥ 32 点（每点间隔 200 µs）去首尾 25% 极值 + EMA 低通滤波 + 实测带载锂电曲线（`3.28V=0% ~ 4.16V=100%`）+ 放电单调防反弹 + `RTC_NOINIT_ATTR` 软重启继承，严禁瞬时电压直出百分比。**插拔与充电检测**：检测电脑 USB 必须比对 `USB_SERIAL_JTAG.fram_num.sof_frame_index` 在 ≥ 5 ms 采样窗口前后是否递增（**禁用**拔线会锁死 `true` 的 `usb_serial_jtag_is_connected()`），拔线瞬间重置电压低点；充电态 = `GPIO 42 == 0` || `USB SOF 递增` || `电压抬升 ≥ 60 mV`（适配纯手机充电头，电量 < 85%），**严禁**用 `>= 4.14 V` 等静态电压猜充电。**电量与充电 UI（强制样式）**：状态栏统一采用 **「电量百分比直接绘制在电池胶囊内部」**（如 `38×16 px` 圆角胶囊、深色高对比内底、白色居中 `%` 叠加在填充条上），充电中左侧显示金色闪电（⚡）+ 胶囊内绿色流动填充条，充满定格满格绿 `100%`，拔线 2 秒内灭闪电，电量 `≤ 20%` 切红色低电警示。
 5. **「TF魔盒应用」一级显眼入口与新卡弹窗格式化（硬性必检）**：挂载 1-bit SDMMC（`CLK=45, CMD=47, D0=21`，开启 `SDMMC_SLOT_FLAG_INTERNAL_PULLUP`，FAT32 `/sdcard`，开启 `CONFIG_FATFS_LFN_HEAP=y`），复用 [reference/tf_fast_format](../reference/tf_fast_format/include/tf_fast_format.h) 组件。必须在**一级主菜单/应用列表首屏**提供显眼且可直接点进的 **「TF魔盒应用」** 入口（严禁藏在二级设置或隐藏组合键里！）。进入时若检测到非 FAT32 新卡（`TF_MOUNT_BAD_FS`），必须弹出二级确认框（默认高亮取消防误格），确认后走 32 KB 内部 DMA 极速转 FAT32 并带实时进度条、自动建 `/OS` `/GAMES` `/APPS` 目录并备份当前系统；点选 `/sdcard/OS/*.bin` 弹「确认进入新系统？」二级菜单，确认后写 `/sdcard/OS/AUTOBOOT.TXT` + `"MBOO"` 重启直切。所有扩展数据仅允许读写 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/`，**严禁改动 `/sdcard/OS/` 下的已有镜像与 `.nvs`**。
 6. **主动零射频超长待机与长按 B 键回启动器（硬性必检）**：
    - **仅长按 A 键（`GPIO 1`，1.5~2 秒）主动进入零射频超长待机**：平时保持正常状态、**严禁自动休眠**；进入前彻底关闭 Wi-Fi/BLE/外设并拉低背光 `GPIO 14 = 0`、功放 `GPIO 3 = 0`、震动 `GPIO 4 = 0`、卸载 TF 卡；绑定 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 为 `GPIO_INTR_LOW_LEVEL` 唤醒源后进入 `esp_light_sleep_start()`，**唤醒后严禁调用 `esp_restart()`**，直接恢复外设毫秒级回到原页面。
    - **长按 B 键（`GPIO 48`，≥ 5 秒）返回魔盒启动器**：屏幕提示 1 秒「正在返回魔盒启动器...」，向 `0x00E6F000` 写入 4 字节 `"MBOO"` 后 `esp_restart()` 直接重启进魔盒启动器。
-7. **Wi-Fi 配网（凡联网固件统一复用）**：直接复制 [reference/WiFi-Portal-Kit/components/wifi_portal](../reference/WiFi-Portal-Kit/components/wifi_portal) 到目标工程的 `components/` 目录，按 [接入说明.md](../reference/WiFi-Portal-Kit/接入说明.md) 注册依赖并调用 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)`，实现双二维码扫码配网与 NVS 自动重连（`wifi_portal/station_v1`）。
-8. **架构清理**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）。
+7. **双二维码 Wi-Fi 配网（凡联网固件必用，禁留纯文字配网页）**：直接复用 [reference/WiFi-Portal-Kit/components/wifi_portal](../reference/WiFi-Portal-Kit/components/wifi_portal)（按 [接入说明.md](../reference/WiFi-Portal-Kit/接入说明.md) 接入），或在原生 UI 中完整实现两步自动切码：**1/2 展示 WPA2 热点二维码（`WIFI:T:WPA;S:...;P:...;;`）→ 手机连上热点后自动切 2/2 展示 `http://192.168.4.1/` 二维码**，统一读写 `wifi_portal/station_v1`，且配网页底部导航（皮肤/魔盒/菜单）与长按 B 5s 仍可操作。
+8. **架构清理与去品牌**：移除 ESP32-C3 专用 API（如 `riscv/rvruntime-frames.h`、`esp_sleep_enable_gpio_wakeup_on_hp_periph_powerdown`、仅含 C3 二进制库的组件）；若需去品牌/改名，全面清查 `EMBED_FILES` 语音音频、BLE、SoftAP/HTML、UI 默认资料与 `project()` 名称。
 
 ---
 
@@ -94,3 +112,21 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
    - 固件引擎：`sd_card_ready/OS/xx_<GameName>.bin`（建议 ≤ 4 MB，切换系统仅需数秒）；
    - 游戏资源包：`sd_card_ready/GAMES/<game_id>/`（路径不含空格）；
    - **一键全自动同步**：进入魔盒启动器后，直接运行 `python push_os_usb.py --sync-all`（自动识别串口，自动递归创建 TF 卡子目录并增量同步 `OS/`、`GAMES/`、`APPS/`，已存在且大小一致的文件自动秒跳过；批量烧录新机也会自动同步）。
+
+---
+
+## 7. 高频返工避坑总表（真机踩坑沉淀，交付前必查）
+
+| 常见故障现象 | 真实根因 | 一次性根治方案 |
+| --- | --- | --- |
+| 明明有 8 MB PSRAM，开机或进语音仍报 **「内存不足」**（`alloc_failed caps=0x804`） | LVGL 9 开 `LV_USE_BUILTIN_MALLOC=y` + 128 KB 池在**内部 SRAM** 占死 `.bss`，大栈任务（如 27 KB 语音线程）申请内部栈失败 | LVGL 9 必用 **`CONFIG_LV_USE_CLIB_MALLOC=y`** + **`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512`**，删旧 `sdkconfig` 重编 |
+| 切换皮肤/切页面瞬间重启回配网页 | LVGL 8 / 自定义内存池仅 22~25 KB，多对象分配触发 `LV_ASSERT_HANDLER abort()` | 改为 `heap_caps_malloc(≥ 128 KB, MALLOC_CAP_SPIRAM \| MALLOC_CAP_8BIT)` |
+| 开 Wi-Fi PSRAM 后报 `#error WIFI_RX_BA_WIN` | 旧 C3 工程 `STATIC_RX=4 / DYNAMIC_RX=6` 过小 | 成套配置 `STATIC_RX=10`、`DYNAMIC_RX=16`、`DYNAMIC_TX=16`、`RX_BA_WIN=12`、`MGMT_SBUF=12` |
+| 改了 `sdkconfig.defaults` 没生效 | 工程目录残留旧 `sdkconfig` 缓存 | 删除 `sdkconfig` 后重新 `idf.py reconfigure` / `idf.py app` |
+| 去品牌后仍会播报原厂欢迎/关机语音 | 漏删 `CMakeLists.txt` `EMBED_FILES` 中的 `.rice`/`.adpcm`/`.pcm` 音频文件，或漏改 BLE / 热点 / `project()` 名 | 全仓清查 `EMBED_FILES` + BLE + SoftAP/HTML + 默认资料 + `project()` 并全仓 grep 旧品牌 |
+| 电池数字在图标外面、电量乱跳或拔线闪电不灭 | 未使用内嵌胶囊样式，或错用 `usb_serial_jtag_is_connected()` / 静态电压判充电 | 百分比画在 `38×16` 电池胶囊内，走 `1016/1000` 校准 + `SOF` 帧递增检测 |
+| 配网仍是纯文字热点页、或配网页无法切系统 | 未按双码规范改造原仓库配网逻辑 | 改为 **1/2 热点码 → 手机连入自动切 2/2 网页码** + 同步 `wifi_portal/station_v1` + 保留底栏入口 |
+| 旋钮方向反了或快转丢格 | 沿用旧 5 ms 轮询或 `+4/-4` 极性写反 | 1 kHz `esp_timer` + `±4` 一步 + 65 ms 冷却，实测 `+4=逆时针(UP/Vol+)`、`-4=顺时针(DOWN/Vol-)` |
+| 启动器与「TF魔盒应用」系统名不一致或显示方块缺字 | 只改了一边，或新增中文名未跑 `gen_cn_font.py` | 同步 `main/main.c`、`tf_fast_format.c`、`gen_cn_font.py` 重生成 `font_cn16.h`；避免 `①②` 生僻符号 |
+| Windows 下改中文源码后 GCC 报乱码语法错 | PowerShell 5.1 `Get-Content/Set-Content` 破坏 UTF-8 | 复制用 `Copy-Item`，改写用 UTF-8 工具或 Python `encoding="utf-8"` |
+| `push_os_usb.py` 后 `ota_0` 损坏或反复重启 | 推送后 2~5 秒提前发了 RTS/DTR 复位打断 TF→Flash 刷写 | `MB_BOOT` 后静等 **35~45 秒** 不复位，且抓满开机 ≥ 8 秒日志确认 `alloc_failed=0` |

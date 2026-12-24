@@ -28,21 +28,32 @@
 3. **外壳安全边距**：3D 打印外壳顶部会遮挡约 `16~20 px`、底部遮挡约 `8~12 px`，所有顶部标题与底部提示栏必须预留安全边距（建议顶部 `y >= 22`，底部 `y <= 292`）。
 4. **单线程刷屏**：禁止在 USB 传输/网络/输入等后台任务里直接调用 `disp_flush()`；后台任务只更新状态标志与进度值，统一由主线程刷屏，防止 SPI DMA 死锁。
 5. **旋钮与按键约束**：
-   - 旋钮正交编码器每物理一格产生 **4 次跳变**，必须以 `±4` 为一步（设为 `±2` 会导致转一格跳两格）。
+   - 旋钮正交编码器每物理一格产生 **4 次跳变**，必须使用 **1 kHz `esp_timer` 采样**并以 `±4` 为一步（配 `~65 ms` 防连跳冷却；设为 `±2` 会转一格跳两格，5 ms 慢轮询会漏步）。实测 Badge-5 LCD v2 `QDEC_TABLE` 极性：**`accum >= +4` 为逆时针（UP / Vol+）**，**`accum <= -4` 为顺时针（DOWN / Vol-）**，严禁写反。
    - 输入扫描任务调用 `vTaskDelay` 时必须保证至少 `1 tick`（100 Hz 下 `pdMS_TO_TICKS(2)` 为 0，会饿死 CPU 触发看门狗）。
+   - **严禁在 `esp_timer` 回调内执行休眠、刷屏或 Flash 写操作**：A 键长按 2s 进待机与 B 键长按 5s 写 `"MBOO"` 重启必须投递到独立 FreeRTOS 任务（栈 ≥ 4096 B）执行，否则会阻塞系统定时器触发看门狗。
    - Bootloader 触发键仅使用非 Strapping 引脚（`GPIO 48` B 键 + 一次性魔数 `"MBOO"` @ `0x00E6F000`），禁止使用 `GPIO 0 / 3 / 45 / 46`，也严禁让 A 键触发启动器（避免超长待机唤醒误进启动器）。
 6. **TF 卡格式与换新卡自动转换规范（不限容量）**：
    - ESP32-S3 FATFS 仅支持 **FAT32**（不支持 exFAT/NTFS）；机内格式化统一使用 `FM_ANY` + `64 KB` 簇且**不做容量上限限制**（支持 64 GB ~ 256 GB+ 大卡），格式化任务须分配 `≥ 12 KB` 栈空间。
    - **换新卡 / 热插卡自动处理（魔盒启动器已内置）**：插入任意全新 / exFAT / 未格式化 TF 卡进入魔盒启动器（或在启动器内热插卡，每 2 秒自动感应）时，启动器自动执行：① 无容量限制转换为 FAT32 并自动创建 `/OS`、`/OS/.nvs`、`/GAMES`、`/APPS` 目录；② 若新卡 `/OS` 为空且当前 `ota_0` 有效，自动将当前主板运行系统备份一份到新卡 `/OS/01_<系统名>.bin`；③ 若插入的是已有固件的 FAT32 老卡，原样挂载读取，**绝不误格式化**。
-7. **中文 UI 验收**：新增中文界面文本时，必须先将新增汉字加入 [gen_cn_font.py](gen_cn_font.py) 重新生成 `main/font_cn16.h`（或确认目标固件已内置对应中文字库）；编译通过不代表不缺字。
-8. **Windows 批处理编码**：所有 `.bat` 脚本内容必须保持 **纯 ASCII**，中文交互菜单一律放到 Python 脚本中配合 `PYTHONUTF8=1` 输出，避免 Windows GBK 解析乱码。
-9. **隐私与安全**：禁止提交或外发 Wi-Fi 密码、API Token、设备 MAC 身份备份文件（`Pocket-Backups/`）及未脱敏日志。
+7. **中文 UI 验收与多端展示名三处同步**：
+   - 新增或修改系统中文展示名时，必须**三处同步**：① 启动器 [main/main.c](main/main.c) 的 `format_os_display_name()`；② 公共组件 [reference/tf_fast_format/tf_fast_format.c](reference/tf_fast_format/tf_fast_format.c) 的 `tf_format_os_display_name()`（并同步到各固件）；③ 将全部新增汉字加入 [gen_cn_font.py](gen_cn_font.py) 重新生成 `main/font_cn16.h`（若更新了启动器需单独刷 `0xe70000`）。
+   - 固件内 LVGL 中文界面避免使用生僻特殊符号（如 `①②③`、冷门 Emoji 等精简字库常缺失的字符），优先用标准 ASCII 数字/标点（`1.`/`2.`）+ 已验证覆盖的常用汉字；编译通过不代表不缺字。
+8. **Windows 编码与构建防踩坑**：
+   - **严禁在 Windows PowerShell 5.1 中用 `Get-Content | Set-Content` 读写含中文的 `.c/.h` 源码**（会按系统默认编码破坏 UTF-8 导致中文引号粘连、GCC 语法报错）；文件复制用 `Copy-Item`，文本改写用 UTF-8 工具或 Python `encoding="utf-8"`。
+   - 所有 `.bat` 脚本内容必须保持 **纯 ASCII**，中文交互菜单一律放到 Python 脚本中配合 `PYTHONUTF8=1` 输出。
+   - 工程若使用 `idf_component.yml` / `managed_components`（如 `esp_audio_codec`），编译脚本**不得**强行设 `IDF_COMPONENT_MANAGER=0`；修改 `sdkconfig.defaults` 后必须删除工程根目录旧 `sdkconfig` 再重新配置编译，否则新参数不会生效。
+9. **彻底去品牌与残留资源清查红线（改名 / 移植 / 定制必查）**：
+   - 凡要求去品牌或改名的固件，**禁止只改屏幕文字**！交付前必须清查以下 6 处并全仓检索旧品牌关键词确认零残留：① `CMakeLists.txt` 的 `EMBED_FILES` 中所有内嵌语音/音频（`.rice` / `.adpcm` / `.pcm` / `.mp3` / `.wav`，如原厂欢迎词、关机语音、品牌播报）；② SoftAP 热点名与强制门户 HTML（`<title>`、标头、文案、链接、`User-Agent`）；③ BLE 广播名与 GATT/DIS 厂商型号字符串；④ UI 文案与默认个人资料；⑤ `CMakeLists.txt` 的 `project(...)` 名称（决定换新卡自动备份的 `01_<name>.bin` 文件名）；⑥ 固件内部版本/配网提示文案。
+10. **USB 推送后防误复位与满载串口验机红线**：
+    - `push_os_usb.py` 发送 `MB_BOOT` 后，启动器从 TF 卡读取并刷写 3~5 MB 系统到 `ota_0` 需 **20~35 秒**，期间**严禁触发串口 RTS/DTR 复位**（会打断烧写导致 `ota_0` 镜像残缺）。
+    - 真机验机时须被动静默捕获串口至少 **35~45 秒**，确认已完整进入主界面且启动后 **≥ 8 秒** 内业务/Wi-Fi/语音线程均正常就绪、日志中 **`alloc_failed=0`**、无 `abort()` / 看门狗重启 / 反复重启，才能报告通过（严禁刚看到 `app_main` 就提前判断通过）。
+11. **隐私与安全**：禁止提交或外发 Wi-Fi 密码、API Token、设备 MAC 身份备份文件（`Pocket-Backups/`）及未脱敏日志。
 
 ---
 
 ## 二之二、新固件必须遵守的产品与体验规范（强制）
 
-所有基于本平台新开发或移植的独立系统固件，必须同时满足以下 4 项强制产品规范（详细实现模板见 [docs/os-porting-guide.md](docs/os-porting-guide.md)）：
+所有基于本平台新开发或移植的独立系统固件，必须同时满足以下 7 项强制产品规范（详细实现模板见 [docs/os-porting-guide.md](docs/os-porting-guide.md)）：
 
 1. **烧入新固件后自动重启并直接进入新固件页面**：
    - 通过多系统启动器切换或 USB 刷入/推送新固件完成后，必须自动切换启动分区到 `ota_0` 并执行 `esp_restart()`，直接进入新固件的主页面，不得停留在启动器或黑屏等待手动重启。
@@ -53,8 +64,8 @@
    - **目录隔离与持久化存储红线（防丢资料必读）**：
      - 除写入 `/sdcard/OS/AUTOBOOT.TXT` 触发直切外，严禁修改或删除 `/sdcard/OS/` 下的任何固件与 `.nvs`/`.history`/`.favorites` 文件；
      - **NVS 独立存档按「去编号核心名」绑定**：魔盒启动器切系统时自动将 24 KB `nvs` 分区按去前缀核心名备份/恢复至 `/sdcard/OS/.nvs/<核心名>.nvs`（如 `01_PassportOS.bin`、`04_PassportOS.bin` 统一绑定 `PassportOS.nvs`），确保删除其他固件自动重排编号后**绝不丢失 Wi-Fi 与文本资料**；
-     - **严禁依赖私有 Flash `storage` / `spiffs` 分区存用户资料**：16 MB 多系统分区表仅提供 `nvs (24 KB)`、`ota_0 (14 MB)`、`launcher (1.6 MB)`，**无 Flash SPIFFS `storage` 分区**！所有超过 NVS 容量的文件（头像、名片图片、录音、存档、大资源）**必须存到 TF 卡 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/<game_id>/`**，否则掉电或跨系统切换后无法保存；
-     - **文件名编码与统一展示名规范**：`/sdcard/OS/` 下 `.bin` 镜像文件名一律保持**纯 ASCII**（如 `01_PassportOS.bin`），避免不同固件 FATFS 编码不一致导致乱码或直切失效；魔盒启动器与各固件「TF魔盒应用」统一调用 `tf_format_os_display_name()` 渲染完全一致的中文展示名（`01 AI护照多宝箱`、`02 直播电视`、`03 工作工具箱`、`04 对讲机`，写入 `AUTOBOOT.TXT` 仍保留原 ASCII 文件名）；
+     - **严禁依赖私有 Flash `storage` / `spiffs` 分区存用户资料**：移植第一步必须将本仓库根目录的标准 16 MB `partitions.csv`（`nvs 24 KB`、`ota_0 14 MB @ 0x20000`、`launcher 1.6 MB @ 0xe70000`）覆盖目标工程旧 4 MB 分区表，**无 Flash SPIFFS/storage/companion 等私有分区**！只读小资源编入 `.rodata`，所有超过 NVS 容量的文件（头像、名片图片、录音、存档、大资源）**必须存到 TF 卡 `/sdcard/APPS/<系统名>/` 或 `/sdcard/GAMES/<game_id>/`**，否则掉电或跨系统切换后无法保存或直接崩溃；
+     - **文件名编码与统一展示名规范**：`/sdcard/OS/` 下 `.bin` 镜像文件名一律保持**纯 ASCII**（如 `01_PassportOS.bin`），避免不同固件 FATFS 编码不一致导致乱码或直切失效；魔盒启动器与各固件「TF魔盒应用」统一调用 `tf_format_os_display_name()` 渲染完全一致的中文展示名（如 `01 AI护照多宝箱`、`02 直播电视`、`03 工作工具箱`、`04 对讲机`、`05 小智AI对话机器人`，写入 `AUTOBOOT.TXT` 仍保留原 ASCII 文件名）；
      - **删除固件体验规范**：在魔盒启动器删除固件后必须自动重排编号并**停留在启动器列表页**，不得自动跳出进入系统；USB 协议同时支持 `MB_LIST <子目录>` 与 `MB_DEL <相对路径>`。
 3. **电池电量与充电状态检测（强制标配）**：
    - 状态栏或系统页必须实时显示电池电量百分比与充电状态，严格使用 Badge-5 LCD v2 实测引脚（参考 [main/battery.c](main/battery.c)）：
@@ -63,12 +74,12 @@
      - **USB 插拔与充电检测防踩坑铁律**：
        - **严禁**使用 `usb_serial_jtag_is_connected()` 判断拔线（ESP32-S3 拔线后会锁死返回 `true`）；必须比对 `USB_SERIAL_JTAG.fram_num.sof_frame_index` 在 ≥ 5 ms 窗口前后是否递增（插电脑 USB 每秒 +1000，拔线瞬间冻结），拔线后立即重置电压低点基准。
        - 充电态统一按三条件组合判定：`GPIO 42 == 0`（已充满）|| `USB SOF 帧递增`（插电脑）|| `滤波电压相对运行低点抬升 ≥ 60 mV`（插纯手机充电头，电量 < 85% 时触发）；**严禁**用静态电压阈值（如 `>= 4.14 V`）判断充电，防止满电拔线后闪电图标不灭。
-     - **手机式充电动画效果（强制标配）**：充电时状态栏电池图标必须呈现类似手机的**绿色动态流动填充条 + 闪电图标（⚡）**，充满后定格为满格绿色 + 闪电 + `100%`，拔线后 2 秒内灭闪电切回普通电量条，电量 `≤ 20%` 时切换红色低电警示。
+     - **电量百分比内嵌电池图标 + 手机式充电动画（强制标配）**：状态栏电池必须采用**「百分比直接绘制在电池胶囊内部」**的手机风格（推荐 `38×16 px` 圆角胶囊 + 深色高对比内底 + 白色居中百分比数字叠加在填充条之上，确保任何电量与皮肤背景下都清晰可读，不再把百分比文字单列在电池外侧）；充电时胶囊左侧显示金色闪电（⚡）+ 胶囊内绿色动态流动填充条，充满后定格满格绿色 + 闪电 + `100%`，拔线后 2 秒内灭闪电切回普通电量条，电量 `≤ 20%` 时切换红色低电警示。
 4. **超长待机 & 快捷返回魔盒启动器（强制标配）**：
-   - **全机按键与旋钮方向框死铁律（严禁改反）**：
-     - **A 键（`GPIO 1`）**：单击 = **向上翻（UP）**；长按 `1.5~2 秒` = 进入零射频超长待机（无重启瞬时唤醒）；
-     - **B 键（`GPIO 48`）**：单击 = **向下翻（DOWN）**；长按 `≥ 5 秒` = 提示 1 秒后写 `"MBOO"` 自动重启进魔盒启动器；
-     - **旋钮（`ENC_A=38, ENC_B=40`）**：菜单/翻页时 **顺时针 = 向下翻（DOWN）**、**逆时针 = 向上翻（UP）**；涉及**音量调节**时 **顺时针 = 音量减小（-）**、**逆时针 = 音量增加（+）**。
+   - **全机按键与旋钮方向规范**：
+     - **旋钮（`ENC_A=38, ENC_B=40`，永久框死）**：菜单/翻页时 **顺时针 = 向下翻（DOWN）**、**逆时针 = 向上翻（UP）**；涉及**音量调节**时 **顺时针 = 音量减小（-）**、**逆时针 = 音量增加（+）**；
+     - **长按功能（永久框死）**：**A 键（`GPIO 1`）长按 `1.5~2 秒`** = 进入零射频超长待机（无重启瞬时唤醒）；**B 键（`GPIO 48`）长按 `≥ 5 秒`** = 提示 1 秒后写 `"MBOO"` 自动重启进魔盒启动器；
+     - **A/B 单击功能**：通用菜单默认为 **A 单击 = 向上翻（UP）**、**B 单击 = 向下翻（DOWN）**；若某定制固件（如 AI 对话机器人、工作工具箱等以旋钮上下选单为主的应用）采用 **A 单击 = 返回**、**B 单击 = 确认或设置**，必须按用户明确指定实现并在屏幕底栏清晰标注，不与长按功能冲突。
    - **长按 A 键（`GPIO 1`，1.5~2 秒）→ 主动进入超长待机**：
      - **平时保持正常状态，严禁自动进入超长待机**；仅当用户主动长按 A 键 `1.5~2 秒` 时才触发进入超长待机（避免日常使用或挂机时意外断网休眠）。
      - **零射频省电动作**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`）；关闭背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 功放 `GPIO 3 = 0` + 震动 `GPIO 4 = 0` + ES8311/I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；**等待 A 键松手后再武装唤醒**。
@@ -76,15 +87,27 @@
    - **长按 B 键（`GPIO 48`，超过 5 秒）→ 提示 1 秒后直接自动重启进入魔盒启动器**：
      - 任意运行中的系统固件必须监听 B 键（`GPIO 48`）持续按下 ≥ 5 秒（建议按住 2 秒起在屏幕顶部或弹窗提示「继续按住将返回魔盒启动器」）；
      - 达到 5 秒后，屏幕提示 **「正在返回魔盒启动器...」** 停留 1 秒，向 Flash 地址 `0x00E6F000` 写入 4 字节一次性魔数 `"MBOO"`（`esp_flash_erase_region(NULL, 0x00E6F000, 4096)` + `esp_flash_write(NULL, "MBOO", 0x00E6F000, 4)`），随后调用 `esp_restart()`，Bootloader 会自动识别并擦除该标志，**免按键直接重启进入魔盒启动器**。
-5. **统一双二维码 Wi-Fi 配网规范（凡涉及联网固件必用）**：
-   - 任何需要 Wi-Fi 配网的新固件，统一复用仓库内置的双二维码配网组件 [reference/WiFi-Portal-Kit](reference/WiFi-Portal-Kit/接入说明.md)（`components/wifi_portal`，自带 240×320 RGB565 二维码绘制与 `192.168.4.1` 强制门户，手机先扫码连热点、再扫码输入家庭 Wi-Fi 密码）。
-   - 配网凭据统一保存在默认 NVS `wifi_portal/station_v1`，通过 `wifi_portal_connect(false, wifi_portal_draw_240x320, &screen)` 接入（任务栈 ≥ 6 KiB，开机自动优先重连，失败自动弹配网二维码，并支持在设置页传 `force_setup=true` 触发重新配网）。
+5. **统一双二维码 Wi-Fi 配网规范（凡涉及联网固件必用，严禁保留纯文字配网页）**：
+   - 任何需要 Wi-Fi 配网的新固件或移植固件（即使原开源仓库自带文本 AP 配网页），**严禁只显示纯文字热点名/IP**！必须复用 [reference/WiFi-Portal-Kit](reference/WiFi-Portal-Kit/接入说明.md) 或按同等交互实现**两步自动双二维码配网**：
+     1. 开机自动优先用 NVS 静默重连；未配网或重连失败时**自动进入「双码配网 1/2」**，展示 WPA2-PSK 热点直连二维码（`WIFI:T:WPA;S:<SSID>;P:<PASS>;;`，白底静区 ≥ 4 模块）；
+     2. 监听到手机连上热点（`WIFI_EVENT_AP_STACONNECTED`）后**自动切至「双码配网 2/2」**，展示配网网页二维码（`http://192.168.4.1/`），手机扫码提交家庭 Wi-Fi 密码后自动保存并重连；
+     3. 配网凭据统一读写默认 NVS **`wifi_portal/station_v1`**（`struct { uint8_t ssid[32]; uint8_t password[64]; }`，若原项目有私有 Wi-Fi 存档可双写同步），任务栈 ≥ 6 KiB，并支持在设置页随时触发重新配网；
+     4. **配网页禁止锁死交互**：配网界面仍必须保留底部快捷入口（如「皮肤 / 魔盒 / 菜单」）及长按 B 5s 回启动器，确保无网环境下也能切系统或调设置。
 6. **大型游戏 / 大资源分离规范（支持 50 MB ~ 数 GB 游戏）**：
    - **代码与资源彻底分离**：游戏引擎/逻辑编译为 `.bin`（≤ 14 MB，建议 ≤ 4 MB 以便秒切系统）；**禁止**把大图片、动画、BGM、配音、全量字库编进 Flash。所有大资源统一放 TF 卡 `/sdcard/GAMES/<game_id>/`（含 `manifest.json`、`sprites/`、`maps/`、`audio/`、`fonts/`、`saves/`），严禁触碰 `/sdcard/OS/`。
    - **8 MB PSRAM 按场景流式加载**：严禁一次性加载全部资源；按关卡/场景用 `heap_caps_malloc(..., MALLOC_CAP_SPIRAM)` 加载（安全占用 ≤ 6.5 MB），切关先释放上一关内存；长音频/BGM 从 TF 卡环形缓冲流式播放；大量小图打成 `.pak` 单包减少 `fopen` 卡顿；缺资源包时给出中文提示不得崩溃。
-7. **ESP32-S3 双核 Xtensa 任务栈与 8 MB PSRAM 卸载规范（移植 C3 固件必检）**：
+7. **ESP32-S3 双核 Xtensa 任务栈、LVGL 内存分配与 8 MB PSRAM 卸载规范（防「内存不足」与崩溃重启铁律）**：
    - **任务栈余量**：双核 Xtensa ESP32-S3 的寄存器窗口保存帧显著大于单核 RISC-V ESP32-C3，严禁沿用 C3 的极限小栈：`CONFIG_FREERTOS_IDLE_TASK_STACKSIZE` 必须 **≥ 2048 B**，`CONFIG_ESP_MAIN_TASK_STACK_SIZE` **≥ 8192~16384 B**，常驻按键/串口/心跳/音频等业务任务栈 **≥ 4096 B**，含 LVGL/网络/日志打印的调度任务 **≥ 8192~12288 B**，防止开机或按键交互时触发栈溢出重启。
-   - **8 MB Octal PSRAM 卸载（防「内存不足」铁律）**：本机配有 8 MB Octal PSRAM，但 FreeRTOS 任务栈（如 `xTaskCreate` 申请 16~32 KB 语音/AI 任务栈）默认从内部 SRAM 分配。凡同时启用 Wi-Fi + BLE/TLS/LVGL/语音编解码的固件，**必须**在 `sdkconfig.defaults` 开启：`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=2048`、`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`、`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`、`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`（启用 BLE 时），并将非 DMA 的 LVGL 内存池、帧缓存和音频软缓冲改为 `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT`（绝不能照搬 C3 代码把几十 KB 缓冲强绑 `MALLOC_CAP_INTERNAL`），避免 8 MB PSRAM 闲置而内部 SRAM 碎片化导致「内存不足」。**注意例外**：ESP32-S3 SDMMC 外设无法直接从 PSRAM 做 DMA，TF 卡读写/格式化缓冲须使用内部 DMA 内存（`MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL`）或 `CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n`，避免退化为 512 字节单扇区读写导致卡顿。
+   - **LVGL 内存池防踩坑红线（最高频故障根因！）**：
+     - **LVGL 9**：**严禁**使用 `CONFIG_LV_USE_BUILTIN_MALLOC=y` + 大 `LV_MEM_SIZE_KILOBYTES`（如 128 KB）！内置池是静态 `.bss` 数组，会直接吃掉 128 KB **内部 SRAM**，导致后续调用 NVS/Flash 的大栈线程（如 27 KB 语音/TLS 线程）报 `alloc_failed caps=0x804` → 界面显示 **「内存不足」**（即便 PSRAM 还剩 8 MB）！必须启用 **`CONFIG_LV_USE_CLIB_MALLOC=y`** 配合 **`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512`**（或 `≤ 1024`），让所有 LVGL 对象自动落入 8 MB PSRAM，同时为任务栈与 DMA 释放 +128 KB 连续内部 SRAM。
+     - **LVGL 8 / 自定义堆池**：显式用 `heap_caps_malloc(≥ 128 KB, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)` 分配到 PSRAM，**严禁**保留 22~25 KB 小池（切换皮肤或创建多页面会触发 `LV_ASSERT_HANDLER abort()` 崩溃重启）！
+   - **8 MB Octal PSRAM 卸载与 Wi-Fi 缓冲成套配置**：
+     - 凡同时启用 Wi-Fi + BLE/TLS/LVGL/语音编解码的固件，**必须**在 `sdkconfig.defaults` 成套开启：
+       - `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=512`（或 `≤ 1024`）、`CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y`、`CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y`、`CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y`（启用 BLE 时）；
+       - **Wi-Fi PSRAM 缓冲成套参数（防 `#error WIFI_RX_BA_WIN` 编译失败）**：开启 `SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y` 后，必须把旧 C3 的极小缓冲放大为 `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=10`、`CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16`、`CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16`、`CONFIG_ESP_WIFI_RX_BA_WIN=12`、`CONFIG_ESP_WIFI_MGMT_SBUF_NUM=12`；
+       - 修改 `sdkconfig.defaults` 后务必删除旧 `sdkconfig` 再编译。
+     - **DMA 例外**：ESP32-S3 SDMMC 与 SPI 屏幕 DMA 无法直接读写 PSRAM，TF 卡读写/格式化缓冲与刷屏条带缓冲必须用内部 DMA 内存（`MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL`）且设置 `CONFIG_FATFS_ALLOC_PREFER_EXTRAM=n`，避免退化为 512 字节单扇区读写导致卡顿。
+   - **内存验收标准**：严禁只看 `esp_get_free_heap_size()`；必须核对 `heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)` 有充足余量且开机进入完整业务态后 `alloc_failed=0`。
 
 ---
 
@@ -131,10 +154,12 @@
 
 ## 五、必须执行的验证与交付格式
 
-- **不得把编译通过描述为真机验证通过**。每次完成固件开发或移植，必须核对：
-  1. 目标架构为 `esp32s3`；
-  2. 生成的 `.bin` 大小 **≤ 14 MB**；
-  3. 若涉及烧录或 USB 推送，**无需再让用户手动按住 B 键**（`push_os_usb.py` 已内置免按键自动进入魔盒启动器 + 推送 + 自动重启直进新系统）。
+- **不得把编译通过描述为真机验证通过**。每次完成固件开发或移植，必须逐项核对：
+  1. 目标架构为 `esp32s3`，已同步 16 MB `partitions.csv`，生成的 `.bin` 大小 **≤ 14 MB**；
+  2. **内存红线已落实**：LVGL 9 开 `CLIB_MALLOC` + `ALWAYSINTERNAL<=1024`（或 LVGL 8 池 ≥128 KB 放 PSRAM），Wi-Fi PSRAM 成套缓冲配置完整；
+  3. **体验规范全覆盖**：电量百分比内嵌电池胶囊 + USB SOF 充电检测、联网固件配双二维码配网 + `wifi_portal/station_v1`、首屏「TF魔盒应用」含换新卡弹窗格式化与二级直切菜单、A 长按 2s 瞬醒 / B 长按 5s 回启动器；
+  4. **彻底去品牌与三处名称同步**：已核查 `EMBED_FILES` 语音、BLE、热点、HTML、`project()` 零旧品牌残留；若新增系统名，已同步启动器 `main.c`、`tf_fast_format.c` 和 `gen_cn_font.py` 字库；
+  5. **推送与满载验机**：若涉及烧录或 USB 推送，**无需再让用户手动按住 B 键**（`push_os_usb.py` 已内置免按键进入启动器 + 推送 + 自动重启直进新系统）；`MB_BOOT` 后静等 35~45 秒严禁 RTS/DTR 复位，实测串口开机 ≥ 8 秒后确认 `alloc_failed=0`、无崩溃重启。
 - 最终交付汇报格式：
 
 ```text
