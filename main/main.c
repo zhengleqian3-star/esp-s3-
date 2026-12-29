@@ -227,12 +227,20 @@ static void format_os_display_name(const char *filename, char *out, size_t out_l
     } else if (strcasecmp(core, "GyroTank") == 0 || strcasecmp(core, "gyro-tank") == 0 ||
                strcasecmp(core, "orbit-guard") == 0) {
         cn = "陀螺坦克";
+    } else if (strcasecmp(core, "SkiWhiteout") == 0 || strcasecmp(core, "ski-whiteout") == 0) {
+        cn = "极限滑雪大冒险";
     } else if (strcasecmp(core, "DeliveryWife") == 0 || strcasecmp(core, "BaoliMotuo") == 0 ||
                strcasecmp(core, "volt_run") == 0) {
         cn = "靠送外卖养娇妻";
     } else if (strcasecmp(core, "ShanHai") == 0 || strcasecmp(core, "shanhai-shiling") == 0 ||
                strcasecmp(core, "ShanHaiShiLing") == 0) {
         cn = "山海噬灵";
+    } else if (strcasecmp(core, "Ride318") == 0 || strcasecmp(core, "ride-318") == 0 ||
+               strcasecmp(core, "ride318-badge5") == 0) {
+        cn = "318模拟器";
+    } else if (strcasecmp(core, "PocketBox") == 0 || strcasecmp(core, "pocket-box") == 0 ||
+               strcasecmp(core, "pocketbox-badge5") == 0) {
+        cn = "口袋百宝袋";
     }
     if (cn) {
         snprintf(out, out_len, "%.6s%s", prefix, cn);
