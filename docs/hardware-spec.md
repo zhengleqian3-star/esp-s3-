@@ -122,9 +122,9 @@
 
 #### 4.4 在线音乐流媒体防缓冲卡顿红线（ESP32-S3 8 MB PSRAM 专用）
 移植或开发在线音乐/播客流媒体固件时，**严禁沿用 ESP32-C3 的小窗口/省电配置**，必须满足：
-- `sdkconfig.defaults` 须将 TCP 窗口放大并放 PSRAM：`CONFIG_LWIP_TCP_WND_DEFAULT=32768`、`CONFIG_LWIP_TCP_SND_BUF_DEFAULT=16384`、`CONFIG_LWIP_TCP_RECVMBOX_SIZE=32`、`CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=32`（旧 `5760 B` 窗口会因 RTT 等 ACK 锁死在 ~40 KB/s 导致频繁缓冲）；
+- `sdkconfig.defaults` 须严格保证 **`TCP_WND ≤ RX_BA_WIN × 1440 ≤ DYNAMIC_RX × 1440`**（严禁窗口大于 Wi-Fi RX 缓冲数引发 MAC 层丢包 RTO 坍塌！）：推荐 `CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=16`、`CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=32`、`CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=32`、`CONFIG_ESP_WIFI_RX_BA_WIN=16`、`CONFIG_LWIP_TCP_WND_DEFAULT=14400`、`CONFIG_LWIP_TCP_SND_BUF_DEFAULT=11520`、`CONFIG_LWIP_TCP_RECVMBOX_SIZE=32`、`CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=32`、`CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=12`；
 - 播歌期间调用 `esp_wifi_set_ps(WIFI_PS_NONE)` 关闭无线周期休眠（无网待机或休眠时仍 `esp_wifi_stop()` 零射频）；
-- 流式环形缓冲利用 8 MB PSRAM 设为 **`≥ 256~512 KB`**（提前缓存 13~32 秒），`esp_http_client` RX 缓冲设 `8192 B`、单次拉流 `4096 B`、禁用 C3 遗留的 `6144 B` HTTP Range 碎片分片（`range_bytes = 0`），并将 HTTP 拉流任务放 **Core 1（优先级 5）** 避开 Core 0 的屏幕渲染负载。
+- 流式环形缓冲利用 8 MB PSRAM 设为 **`256 KB`**（提前缓存 ~16 秒），`esp_http_client` RX 缓冲设 `4096 B`、单次拉流 `2048 B`、禁用 C3 遗留的 `6144 B` HTTP Range 碎片分片（`range_bytes = 0`），并将 HTTP 拉流任务放 **Core 1（优先级 5）** 避开 Core 0 的屏幕渲染负载。
 
 ### 5. 电池电量与充电状态检测（网表 + 官方固件双重验证）
 | 信号 | GPIO | 说明 |

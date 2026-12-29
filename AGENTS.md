@@ -48,7 +48,7 @@
     - `push_os_usb.py` 发送 `MB_BOOT` 后，启动器从 TF 卡读取并刷写 3~5 MB 系统到 `ota_0` 需 **20~35 秒**，期间**严禁触发串口 RTS/DTR 复位**（会打断烧写导致 `ota_0` 镜像残缺）。
     - 真机验机时须被动静默捕获串口至少 **35~45 秒**，确认已完整进入主界面且启动后 **≥ 8 秒** 内业务/Wi-Fi/语音线程均正常就绪、日志中 **`alloc_failed=0`**、无 `abort()` / 看门狗重启 / 反复重启，才能报告通过（严禁刚看到 `app_main` 就提前判断通过）。
 11. **AAC1014 扬声器最佳音质与防流媒体卡顿规范（凡含音乐/语音固件必读）**：
-    - 机载扬声器实测为 **AAC1014**（`10.6×14.5×4.3mm`，`8Ω / 0.8W / 2.5Vrms`，`F0=720Hz±10%`，异常音下限 `300Hz`），由单节锂电 `VBAT` 驱动 `NS4150B` + `ES8311`：驱动必须设 `.pa_voltage=3.7f, .codec_dac_voltage=3.3f`、零削波音量曲线（≤ -1 dB）、`8×240` I2S DMA、播歌纯 DAC 模式（关 ADC/I2S RX），并默认启用 **「通透人声」AAC1014 最佳 DSP 曲线**（4 阶 320 Hz 高通 + 740 Hz/-4 dB 腔体陷波 + 1.45 kHz/-1.5 dB 去闷 + 3.4 kHz/+4.5 dB 人声存在感 + 7.8 kHz/+4.8 dB 空气感 + 0.8 W 软限幅，支持 9 组实时无爆音音效切换）；在线音频流须配 `CONFIG_LWIP_TCP_WND_DEFAULT=32768`、`WIFI_PS_NONE`、`≥256~512 KB` PSRAM 环缓与 Core 1 拉流解码（完整参数表见 [docs/hardware-spec.md](docs/hardware-spec.md) 第 4 节）。
+    - 机载扬声器实测为 **AAC1014**（`10.6×14.5×4.3mm`，`8Ω / 0.8W / 2.5Vrms`，`F0=720Hz±10%`，异常音下限 `300Hz`），由单节锂电 `VBAT` 驱动 `NS4150B` + `ES8311`：驱动必须设 `.pa_voltage=3.7f, .codec_dac_voltage=3.3f`、零削波音量曲线（≤ -1 dB）、`8×240` I2S DMA、播歌纯 DAC 模式（关 ADC/I2S RX），并默认启用 **「通透人声」AAC1014 最佳 DSP 曲线**（4 阶 320 Hz 高通 + 740 Hz/-4 dB 腔体陷波 + 1.45 kHz/-1.5 dB 去闷 + 3.4 kHz/+4.5 dB 人声存在感 + 7.8 kHz/+4.8 dB 空气感 + 0.8 W 软限幅，支持 9 组实时无爆音音效切换）；在线音频流须严格保证 `TCP_WND ≤ RX_BA_WIN × 1440`（推荐 `DYNAMIC_RX=32 / RX_BA_WIN=16 / TCP_WND=14400`、`WIFI_PS_NONE`、`256 KB` PSRAM 环缓与 Core 1 拉流解码，完整参数表见 [docs/hardware-spec.md](docs/hardware-spec.md) 第 4 节）。
 12. **隐私与安全**：禁止提交或外发 Wi-Fi 密码、API Token、设备 MAC 身份备份文件（`Pocket-Backups/`）及未脱敏日志。
 
 ---
