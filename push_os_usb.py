@@ -225,7 +225,27 @@ def stream_file(ser: serial.Serial, fpath: Path, cmd: str, label: str):
             raise RuntimeError("No DONE from device")
 
 
+def validate_os_bin(fpath: Path):
+    """Pre-flight guard: reject non-ASCII names, non-ESP32-S3 binaries, merged images, or > 14MB."""
+    name = fpath.name
+    if not name.isascii():
+        raise RuntimeError(f"Refused non-ASCII OS filename (redline): {name}")
+    size = fpath.stat().st_size
+    if size < 4096 or size > 0x00E00000:
+        raise RuntimeError(f"Refused OS image size {size} B (must be 4KB..14MB): {name}")
+    hdr = fpath.read_bytes()[:288]
+    magic = hdr[0]
+    chip_id = struct.unpack_from("<H", hdr, 12)[0]
+    app_magic = struct.unpack_from("<I", hdr, 32)[0]
+    if magic != 0xE9 or chip_id != 0x0009 or app_magic != 0xABCD5432:
+        raise RuntimeError(
+            f"Refused invalid ESP32-S3 single-app image {name} "
+            f"(magic=0x{magic:02X}, chip=0x{chip_id:04X}, app_desc=0x{app_magic:08X})"
+        )
+
+
 def push_file(ser: serial.Serial, fpath: Path):
+    validate_os_bin(fpath)
     size = fpath.stat().st_size
     name = fpath.name
     stream_file(ser, fpath, f"MB_PUT {name} {size}", f"SD:/OS/{name}")

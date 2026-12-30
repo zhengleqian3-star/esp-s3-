@@ -19,6 +19,8 @@
 static const char *TAG = "disp";
 static esp_lcd_panel_handle_t s_panel = NULL;
 static uint16_t *s_fb = NULL;
+static uint16_t *s_shadow = NULL;
+static bool s_shadow_valid = false;
 static uint16_t *s_dma_buf = NULL;
 static SemaphoreHandle_t s_dma_done = NULL;
 
@@ -78,6 +80,8 @@ esp_err_t disp_init(void) {
     if (!s_fb) {
         s_fb = heap_caps_malloc(LCD_H_RES * LCD_V_RES * sizeof(uint16_t), MALLOC_CAP_8BIT);
     }
+    s_shadow = heap_caps_malloc(LCD_H_RES * LCD_V_RES * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_shadow_valid = false;
     s_dma_buf = heap_caps_malloc(DMA_STRIP_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     s_dma_done = xSemaphoreCreateBinary();
     if (!s_fb || !s_dma_buf || !s_dma_done) {
@@ -99,7 +103,7 @@ esp_err_t disp_init(void) {
     esp_lcd_panel_io_spi_config_t io_cfg = {
         .dc_gpio_num = PIN_LCD_DC,
         .cs_gpio_num = PIN_LCD_CS,
-        .pclk_hz = 10 * 1000 * 1000,
+        .pclk_hz = 40 * 1000 * 1000,
         .lcd_cmd_bits = 8,
         .lcd_param_bits = 8,
         .spi_mode = 0,
@@ -389,10 +393,28 @@ void disp_draw_dot(int cx, int cy, int r, uint16_t fill, uint16_t border) {
 
 void disp_flush(void) {
     if (!s_panel || !s_fb || !s_dma_buf) return;
-    for (int y = 0; y < LCD_V_RES; y += DMA_STRIP_LINES) {
-        int h = (y + DMA_STRIP_LINES <= LCD_V_RES) ? DMA_STRIP_LINES : (LCD_V_RES - y);
-        memcpy(s_dma_buf, &s_fb[y * LCD_H_RES], (size_t)LCD_H_RES * h * sizeof(uint16_t));
+    int first_y = 0, end_y = LCD_V_RES;
+    if (s_shadow && s_shadow_valid) {
+        first_y = LCD_V_RES;
+        end_y = 0;
+        const size_t row_bytes = (size_t)LCD_H_RES * sizeof(uint16_t);
+        for (int y = 0; y < LCD_V_RES; y++) {
+            const size_t off = (size_t)y * LCD_H_RES;
+            if (memcmp(&s_fb[off], &s_shadow[off], row_bytes) != 0) {
+                if (first_y == LCD_V_RES) first_y = y;
+                end_y = y + 1;
+            }
+        }
+        if (first_y >= end_y) return; // Static frame: 0 SPI bytes sent!
+    }
+    for (int y = first_y; y < end_y; y += DMA_STRIP_LINES) {
+        int h = (y + DMA_STRIP_LINES <= end_y) ? DMA_STRIP_LINES : (end_y - y);
+        const size_t off = (size_t)y * LCD_H_RES;
+        const size_t bytes = (size_t)LCD_H_RES * (size_t)h * sizeof(uint16_t);
+        memcpy(s_dma_buf, &s_fb[off], bytes);
         esp_lcd_panel_draw_bitmap(s_panel, 0, y, LCD_H_RES, y + h, s_dma_buf);
         xSemaphoreTake(s_dma_done, pdMS_TO_TICKS(200));
+        if (s_shadow) memcpy(&s_shadow[off], &s_fb[off], bytes);
     }
+    if (s_shadow) s_shadow_valid = true;
 }

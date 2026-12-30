@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Badge-5 LCD v2 可视化模拟器</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --fg:#e6edf3; --muted:#8b949e; --accent:#22d3ee; --lime:#a3e635; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif; background:var(--bg); color:var(--fg); display:flex; min-height:100vh; align-items:center; justify-content:center; padding:20px; gap:28px; flex-wrap:wrap; }
+  .device { position:relative; background:linear-gradient(145deg,#252a32,#15181e); border:2px solid #3c4452; border-radius:26px; padding:18px 22px; box-shadow:0 24px 60px rgba(0,0,0,.6); user-select:none; }
+  .device-head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; font-size:11px; color:var(--muted); letter-spacing:.08em; }
+  .screen-wrap { position:relative; width:240px; height:320px; background:#000; border-radius:6px; overflow:hidden; box-shadow:inset 0 0 0 2px #090c10; transform-origin:center; }
+  canvas { display:block; image-rendering:pixelated; width:240px; height:320px; }
+  .bezel-mask { position:absolute; inset:0; pointer-events:none; display:none; }
+  .bezel-mask.on { display:block; }
+  .bezel-top { position:absolute; left:0; right:0; top:0; height:22px; background:rgba(244,63,94,.26); border-bottom:1px dashed #fb7185; font-size:10px; color:#fecdd3; display:flex; align-items:center; justify-content:center; }
+  .bezel-bot { position:absolute; left:0; right:0; bottom:0; height:26px; background:rgba(244,63,94,.26); border-top:1px dashed #fb7185; font-size:10px; color:#fecdd3; display:flex; align-items:center; justify-content:center; }
+  .hw-row { display:flex; justify-content:space-between; gap:8px; margin-top:14px; }
+  .hw-btn { flex:1; background:#21262d; border:1px solid #3b434f; color:var(--fg); border-radius:10px; padding:8px 6px; font-size:12px; cursor:pointer; transition:.1s; }
+  .hw-btn:hover { border-color:var(--accent); }
+  .hw-btn:active { transform:scale(.96); background:#2d3642; }
+  .hw-btn.ok { background:#18313a; border-color:var(--accent); color:var(--accent); font-weight:600; }
+  .panel { width:340px; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; display:flex; flex-direction:column; gap:14px; }
+  h2 { margin:0; font-size:16px; display:flex; align-items:center; justify-content:space-between; }
+  .tag { font-size:11px; color:var(--lime); background:rgba(163,230,53,.12); padding:2px 8px; border-radius:99px; border:1px solid rgba(163,230,53,.35); }
+  .group { border-top:1px solid var(--line); padding-top:12px; display:flex; flex-direction:column; gap:8px; }
+  label { font-size:12px; color:var(--muted); display:flex; justify-content:space-between; align-items:center; }
+  select, input[type=range], input[type=file] { width:100%; background:#0d1117; color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font-size:12px; }
+  .row { display:flex; gap:8px; }
+  .btn { flex:1; background:#21262d; border:1px solid var(--line); color:var(--fg); border-radius:8px; padding:7px 10px; font-size:12px; cursor:pointer; }
+  .btn:hover { border-color:var(--accent); color:var(--accent); }
+  .imu-box { font-family:ui-monospace,Consolas,monospace; font-size:11px; background:#0d1117; border:1px solid var(--line); border-radius:8px; padding:8px; color:#a5f3fc; line-height:1.5; }
+  .hint { font-size:11px; color:var(--muted); line-height:1.5; }
+</style>
+</head>
+<body>
+  <div class="device" id="devBox">
+    <div class="device-head">
+      <span>BADGE-5 LCD v2</span>
+      <span id="dimLbl">240×320 · 1x</span>
+    </div>
+    <div class="screen-wrap" id="scrWrap">
+      <canvas id="lcd" width="240" height="320"></canvas>
+      <div class="bezel-mask on" id="bezelMask">
+        <div class="bezel-top">外壳遮挡区 y &lt; 22</div>
+        <div class="bezel-bot">外壳遮挡区 y &gt; 294</div>
+      </div>
+    </div>
+    <div class="hw-row">
+      <button class="hw-btn" onclick="sendKey('UP')">↺ 旋钮上</button>
+      <button class="hw-btn ok" onclick="sendKey('OK')">OK 确认</button>
+      <button class="hw-btn" onclick="sendKey('DOWN')">↻ 旋钮下</button>
+    </div>
+    <div class="hw-row">
+      <button class="hw-btn" onclick="sendKey('A')">A 返回</button>
+      <button class="hw-btn" onclick="sendKey('B')">B 首页</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Badge-5 可视化台 <span class="tag">0 依赖</span></h2>
+    <div class="group">
+      <label>预览模式</label>
+      <select id="modeSel" onchange="render()">
+        <option value="pager">随身BB机 · 复古绿屏 (Play #581)</option>
+        <option value="launcher">魔盒多系统启动器 (Pocket MultiBoot)</option>
+        <option value="pocketbox">口袋百宝袋 (Dark Grid + EQ)</option>
+        <option value="custom">本地图片 / RGB565BE 帧缓存审查</option>
+      </select>
+      <div class="row">
+        <button class="btn" onclick="toggleBezel()">切换外壳安全红线</button>
+        <button class="btn" onclick="cycleScale()">缩放 1x/1.5x/2x</button>
+      </div>
+      <div class="row">
+        <button class="btn" onclick="exportPng()">导出 240×320 PNG</button>
+        <button class="btn" onclick="document.getElementById('fileIn').click()">加载 PNG / .bin</button>
+        <input id="fileIn" type="file" accept=".png,.jpg,.bmp,.bin" style="display:none" onchange="loadFile(this.files[0])">
+      </div>
+    </div>
+
+    <div class="group">
+      <label>QMI8658A 倾斜模拟 (Pitch / Roll) <span id="tiltVal">0° / 0°</span></label>
+      <input type="range" id="pitch" min="-90" max="90" value="0" oninput="updateImu()">
+      <input type="range" id="roll"  min="-90" max="90" value="0" oninput="updateImu()">
+      <div class="imu-box" id="imuOut"></div>
+    </div>
+
+    <div class="hint">
+      快捷键：滚轮 / <b>↑↓</b> / <b>J K</b> 旋钮，<b>Enter/Space</b>=OK，<b>A/Esc</b>=A返回，<b>B/H</b>=B首页。<br>
+      红色虚线严格对应 <b>AGENTS.md</b> 实测 3D 打印外壳安全区（<code>y=22..294</code>）。
+    </div>
+  </div>
+
+<script>
+const cv = document.getElementById('lcd');
+const ctx = cv.getContext('2d');
+let scaleIdx = 0;
+const scales = [1, 1.5, 2];
+let cursor = 0;
+let customImg = null;
+let lastKey = 'READY';
+
+const DEMOS = {
+  pager: {
+    items: ['消息盒子 (*2条未读)', '*[微信] 老友寻呼 14:25', ' [信息] 10690001 14:20', '系统设置 (蓝牙/字体/音效)', 'TF魔盒应用 (换系统/格式化)'],
+  },
+  launcher: {
+    items: ['01 AI护照多宝箱', '05 小智AI对话机器人', '11 口袋百宝袋', '12 随身BB机', '常用魔盒', '+ 安装新玩法'],
+  },
+  pocketbox: {
+    items: ['音乐电台 (后台播放中)', 'OCTAVE 11合1乐器', '摩斯电码收发', '专注番茄钟', 'TF魔盒应用'],
+  }
+};
+
+function drawBattery(x, y, pct, bg) {
+  ctx.fillStyle = bg; ctx.fillRect(x, y, 36, 14);
+  ctx.strokeStyle = '#c8df9e'; ctx.lineWidth = 1; ctx.strokeRect(x+.5, y+.5, 35, 13);
+  ctx.fillStyle = '#c8df9e'; ctx.fillRect(x+36, y+4, 2, 6);
+  ctx.fillStyle = '#4ade80'; ctx.fillRect(x+2, y+2, Math.round(32*pct/100), 10);
+  ctx.fillStyle = '#111827'; ctx.font = 'bold 10px monospace'; ctx.textAlign = 'center';
+  ctx.fillText(pct + '%', x+18, y+11);
+  ctx.textAlign = 'left';
+}
+
+function render() {
+  const mode = document.getElementById('modeSel').value;
+  ctx.clearRect(0, 0, 240, 320);
+
+  if (mode === 'custom') {
+    ctx.fillStyle = '#0a0f18'; ctx.fillRect(0, 0, 240, 320);
+    if (customImg) {
+      ctx.drawImage(customImg, 0, 0, 240, 320);
+    } else {
+      ctx.fillStyle = '#94a3b8'; ctx.font = '14px sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('点击右侧加载 PNG 或 RGB565 .bin', 120, 156);
+      ctx.textAlign = 'left';
+    }
+    return;
+  }
+
+  const items = DEMOS[mode].items;
+  cursor = ((cursor % items.length) + items.length) % items.length;
+
+  if (mode === 'pager') {
+    ctx.fillStyle = '#162216'; ctx.fillRect(0, 0, 240, 320);
+    ctx.fillStyle = '#c8df9e'; ctx.font = 'bold 15px sans-serif'; ctx.fillText('寻呼', 8, 38);
+    ctx.fillStyle = '#4ade80'; ctx.beginPath(); ctx.arc(114, 33, 3, 0, 6.28); ctx.fill();
+    ctx.font = '13px sans-serif'; ctx.fillText('华为已连', 122, 37);
+    drawBattery(196, 26, 98, '#162216');
+
+    ctx.fillStyle = '#a9ca77'; ctx.fillRect(6, 46, 228, 224);
+    ctx.strokeStyle = '#3b5232'; ctx.strokeRect(6.5, 46.5, 227, 223);
+    ctx.fillStyle = '#9bbf69'; ctx.fillRect(8, 48, 224, 20);
+    ctx.fillStyle = '#14220f'; ctx.font = '13px monospace';
+    ctx.fillText('14:25 12-30', 13, 62); ctx.textAlign = 'right'; ctx.fillText('AI PAGER', 226, 62); ctx.textAlign = 'left';
+
+    items.forEach((t, i) => {
+      const y = 74 + i * 36;
+      const sel = i === cursor;
+      if (sel) { ctx.fillStyle = '#1b2d15'; ctx.fillRect(10, y, 220, 32); }
+      ctx.fillStyle = sel ? '#c3e88c' : '#14220f';
+      ctx.font = '14px sans-serif';
+      ctx.fillText(t, 16, y + 21);
+    });
+    ctx.fillStyle = '#88a664'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('旋钮选 OK进 A返 B首页 · ' + lastKey, 120, 287);
+    ctx.textAlign = 'left';
+  } else if (mode === 'launcher') {
+    ctx.fillStyle = '#f5f1e6'; ctx.fillRect(0, 0, 240, 320);
+    ctx.fillStyle = '#c8f53d'; ctx.fillRect(8, 22, 34, 22);
+    ctx.strokeStyle = '#15181c'; ctx.lineWidth = 2; ctx.strokeRect(8, 22, 34, 22);
+    ctx.fillStyle = '#15181c'; ctx.font = 'bold 12px monospace'; ctx.fillText('TOY', 13, 37);
+    ctx.font = 'bold 15px sans-serif'; ctx.fillText('魔盒启动器', 48, 39);
+    drawBattery(196, 26, 100, '#ffffff');
+    items.forEach((t, i) => {
+      const y = 58 + i * 34;
+      const sel = i === cursor;
+      ctx.fillStyle = sel ? '#15181c' : '#ffffff'; ctx.fillRect(10, y, 220, 29);
+      ctx.strokeStyle = '#15181c'; ctx.lineWidth = 1.5; ctx.strokeRect(10, y, 220, 29);
+      ctx.fillStyle = sel ? '#c8f53d' : '#15181c'; ctx.font = '14px sans-serif';
+      ctx.fillText(t, 18, y + 19);
+    });
+    ctx.fillStyle = '#15181c'; ctx.fillRect(8, 271, 224, 22);
+    ctx.fillStyle = '#ffffff'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('OK启动 长按收藏/删除 · exFAT/FAT32', 120, 286); ctx.textAlign = 'left';
+  } else {
+    ctx.fillStyle = '#090d16'; ctx.fillRect(0, 0, 240, 320);
+    ctx.strokeStyle = '#141e30'; ctx.lineWidth = 1;
+    for (let x = 0; x < 240; x += 20) { ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,320); ctx.stroke(); }
+    for (let y = 0; y < 320; y += 20) { ctx.beginPath(); ctx.moveTo(0,y); ctx.lineTo(240,y); ctx.stroke(); }
+    ctx.fillStyle = '#e2e8f0'; ctx.font = 'bold 15px sans-serif'; ctx.fillText('口袋百宝袋', 10, 38);
+    drawBattery(196, 26, 95, '#090d16');
+    items.forEach((t, i) => {
+      const y = 60 + i * 40;
+      const sel = i === cursor;
+      ctx.fillStyle = sel ? '#1e293b' : '#111827'; ctx.fillRect(10, y, 220, 34);
+      ctx.strokeStyle = sel ? '#34d399' : '#334155'; ctx.strokeRect(10.5, y+.5, 219, 33);
+      ctx.fillStyle = sel ? '#ffffff' : '#cbd5e1'; ctx.font = '14px sans-serif';
+      ctx.fillText(t, 18, y + 22);
+    });
+    ctx.fillStyle = '#94a3b8'; ctx.font = '12px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('A返回 B首页 · 5分钟无感息屏', 120, 287); ctx.textAlign = 'left';
+  }
+}
+
+function sendKey(k) {
+  lastKey = k;
+  if (k === 'UP') cursor--;
+  if (k === 'DOWN') cursor++;
+  if (k === 'B') cursor = 0;
+  render();
+}
+
+function toggleBezel() { document.getElementById('bezelMask').classList.toggle('on'); }
+function cycleScale() {
+  scaleIdx = (scaleIdx + 1) % scales.length;
+  const s = scales[scaleIdx];
+  const w = document.getElementById('scrWrap');
+  w.style.width = (240 * s) + 'px'; w.style.height = (320 * s) + 'px';
+  cv.style.width = (240 * s) + 'px'; cv.style.height = (320 * s) + 'px';
+  document.getElementById('dimLbl').textContent = `240×320 · ${s}x`;
+}
+function exportPng() {
+  const a = document.createElement('a');
+  a.download = 'badge5-240x320.png';
+  a.href = cv.toDataURL('image/png');
+  a.click();
+}
+function loadFile(file) {
+  if (!file) return;
+  if (file.name.toLowerCase().endsWith('.bin')) {
+    file.arrayBuffer().then(buf => {
+      const u8 = new Uint8Array(buf);
+      const img = ctx.createImageData(240, 320);
+      for (let i = 0; i < 240 * 320 && i * 2 + 1 < u8.length; i++) {
+        const v = (u8[i*2] << 8) | u8[i*2+1]; // Big-endian RGB565
+        img.data[i*4]   = ((v >> 11) & 31) * 255 / 31;
+        img.data[i*4+1] = ((v >> 5) & 63) * 255 / 63;
+        img.data[i*4+2] = (v & 31) * 255 / 31;
+        img.data[i*4+3] = 255;
+      }
+      const off = document.createElement('canvas'); off.width = 240; off.height = 320;
+      off.getContext('2d').putImageData(img, 0, 0);
+      customImg = off;
+      document.getElementById('modeSel').value = 'custom';
+      render();
+    });
+  } else {
+    const img = new Image();
+    img.onload = () => { customImg = img; document.getElementById('modeSel').value = 'custom'; render(); };
+    img.src = URL.createObjectURL(file);
+  }
+}
+
+function updateImu() {
+  const p = Number(document.getElementById('pitch').value);
+  const r = Number(document.getElementById('roll').value);
+  document.getElementById('tiltVal').textContent = `${p}° / ${r}°`;
+  const pr = p * Math.PI / 180, rr = r * Math.PI / 180;
+  // Exact Badge-5 QMI8658A mounting: upright gravity = -X, CW landscape = -Y
+  const ax = -Math.cos(pr) * Math.cos(rr);
+  const ay = -Math.sin(rr);
+  const az = Math.sin(pr) * Math.cos(rr);
+  document.getElementById('imuOut').textContent =
+    `QMI8658A Raw (g):\n  ax=${ax.toFixed(2)}  ay=${ay.toFixed(2)}  az=${az.toFixed(2)}\nScreen Plane:\n  right(+X)=${(-ay).toFixed(2)}  down(+Y)=${(-ax).toFixed(2)}`;
+}
+
+window.addEventListener('keydown', e => {
+  if (e.key === 'ArrowUp' || e.key === 'k' || e.key === 'K') sendKey('UP');
+  else if (e.key === 'ArrowDown' || e.key === 'j' || e.key === 'J') sendKey('DOWN');
+  else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sendKey('OK'); }
+  else if (e.key === 'a' || e.key === 'A' || e.key === 'Escape') sendKey('A');
+  else if (e.key === 'b' || e.key === 'B' || e.key === 'h' || e.key === 'H') sendKey('B');
+});
+document.getElementById('devBox').addEventListener('wheel', e => {
+  e.preventDefault();
+  sendKey(e.deltaY > 0 ? 'DOWN' : 'UP');
+}, { passive: false });
+
+fetch('/api/status').then(r => r.json()).then(st => {
+  if (st.has_image) {
+    const img = new Image();
+    img.onload = () => { customImg = img; document.getElementById('modeSel').value = 'custom'; render(); };
+    img.src = '/api/image';
+  }
+}).catch(() => {});
+
+updateImu();
+render();
+</script>
+</body>
+</html>

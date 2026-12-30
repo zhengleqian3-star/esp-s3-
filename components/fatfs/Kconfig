@@ -1,0 +1,12 @@
+source "$IDF_PATH/components/fatfs/Kconfig"
+
+menu "Badge-5 TF Card exFAT Support"
+    config POCKET_TF_EXFAT
+        bool "Enable native exFAT filesystem support on TF cards"
+        default y
+        depends on FATFS_LFN_HEAP
+        help
+            Patches generated ffconf.h with FF_FS_EXFAT=1 at build time without
+            modifying $IDF_PATH, enabling direct mounting of 64GB/128GB/256GB exFAT
+            TF cards alongside FAT32.
+endmenu

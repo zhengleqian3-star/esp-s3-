@@ -546,6 +546,9 @@ void tf_format_os_display_name(const char *filename, char *out, size_t out_len) 
     } else if (strcasecmp(core, "PocketBox") == 0 || strcasecmp(core, "pocket-box") == 0 ||
                strcasecmp(core, "pocketbox-badge5") == 0) {
         cn = "口袋百宝袋";
+    } else if (strcasecmp(core, "AiPager") == 0 || strcasecmp(core, "ai-pager") == 0 ||
+               strcasecmp(core, "aipager-badge5") == 0) {
+        cn = "随身BB机";
     }
     if (cn) {
         snprintf(out, out_len, "%.6s%s", prefix, cn);

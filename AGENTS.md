@@ -125,6 +125,8 @@
 | 移植新开源固件到 TF 卡 `/OS/` | [docs/os-porting-guide.md](docs/os-porting-guide.md)、[docs/hardware-spec.md](docs/hardware-spec.md) |
 | 新固件接入 Wi-Fi 配网（双二维码） | [reference/WiFi-Portal-Kit/接入说明.md](reference/WiFi-Portal-Kit/接入说明.md)、[reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h](reference/WiFi-Portal-Kit/components/wifi_portal/include/wifi_portal.h) |
 | 固件内 TF 新卡弹窗极速转 FAT32 | [reference/tf_fast_format/include/tf_fast_format.h](reference/tf_fast_format/include/tf_fast_format.h)、[reference/tf_fast_format/tf_fast_format.c](reference/tf_fast_format/tf_fast_format.c) |
+| 新固件接入原生 exFAT 内存卡直读 | [reference/fatfs_exfat/README.md](reference/fatfs_exfat/README.md)、[reference/fatfs_exfat/fatfs/CMakeLists.txt](reference/fatfs_exfat/fatfs/CMakeLists.txt) |
+| 交付前自动红线质检 / PC 端界面预览 | [tools/platform_guard.py](tools/platform_guard.py)、[tools/badge5_sim/sim.py](tools/badge5_sim/sim.py) |
 | 修改多系统启动器 UI / 菜单 / 删除 / 备份 | [main/main.c](main/main.c)、[main/display.c](main/display.c)、[main/input.c](main/input.c)、[gen_cn_font.py](gen_cn_font.py) |
 | 修改启动器刷写 / NVS 隔离 / USB 直传 | [main/flasher.c](main/flasher.c)、[main/sdcard.c](main/sdcard.c)、[main/usb_sync.c](main/usb_sync.c)、[push_os_usb.py](push_os_usb.py) |
 | 修改 Bootloader 或 16 MB 分区布局 | [partitions.csv](partitions.csv)、[bootloader_components/main/bootloader_start.c](bootloader_components/main/bootloader_start.c) |
@@ -148,7 +150,15 @@
   # 或单独推送单个固件：
   python push_os_usb.py --port <COM口> <新系统.bin>
   ```
-- **仅重编并更新启动器 / Bootloader**：在已激活 ESP-IDF 环境中执行 `idf.py app` / `idf.py bootloader`。
+- **交付前自动红线质检（零依赖，每次编译/改名后必跑）**：
+  ```powershell
+  python tools/platform_guard.py --project <目标固件工程目录>
+  ```
+- **PC 端 240×320 外壳安全区可视化模拟器（零依赖）**：
+  ```powershell
+  python tools/badge5_sim/sim.py
+  ```
+- **仅重编并更新启动器 / Bootloader**：在已激活 ESP-IDF 环境中执行 `idf.py app` / `idf.py bootloader`（已集成 `components/fatfs` 原生 exFAT + `display.c` 40 MHz 脏行局部刷屏）。
 
 ### 换电脑迁移清单
 只需把整个 `pocket-multiboot` 文件夹拷到 U 盘、网盘或推送到你的私有 Git 仓库：
@@ -163,7 +173,7 @@
   1. 目标架构为 `esp32s3`，已同步 16 MB `partitions.csv`，生成的 `.bin` 大小 **≤ 14 MB**；
   2. **内存红线已落实**：LVGL 9 开 `CLIB_MALLOC` + `ALWAYSINTERNAL<=1024`（或 LVGL 8 池 ≥128 KB 放 PSRAM），Wi-Fi PSRAM 成套缓冲配置完整；
   3. **体验规范全覆盖**：电量百分比内嵌电池胶囊 + USB SOF 充电检测、联网固件配双二维码配网 + `wifi_portal/station_v1`、首屏「TF魔盒应用」含换新卡弹窗格式化与二级直切菜单、**A 单击返回上一页 / B 单击返回首页**、**默认 5 分钟无感自动息屏（仅关屏不断网不停歌）**、A 长按 2s 零射频瞬醒 / B 长按 5s 回启动器；
-  4. **彻底去品牌与三处名称同步**：已核查 `EMBED_FILES` 语音、BLE、热点、HTML、`project()` 零旧品牌残留；若新增系统名，已同步启动器 `main.c`、`tf_fast_format.c` 和 `gen_cn_font.py` 字库；
+  4. **彻底去品牌、三处同步与自动质检通过**：已核查 `EMBED_FILES` 语音、BLE、热点、HTML、`project()` 零旧品牌残留；若新增系统名，已同步启动器 `main.c`、`tf_fast_format.c` 和 `gen_cn_font.py` 字库，并执行 `python tools/platform_guard.py --project <工程目录>` 确认 `0 errors`；
   5. **推送与满载验机**：若涉及烧录或 USB 推送，**无需再让用户手动按住 B 键**（`push_os_usb.py` 已内置免按键进入启动器 + 推送 + 自动重启直进新系统）；`MB_BOOT` 后静等 35~45 秒严禁 RTS/DTR 复位，实测串口开机 ≥ 8 秒后确认 `alloc_failed=0`、无崩溃重启。
 - 最终交付汇报格式：
 
