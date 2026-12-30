@@ -33,7 +33,7 @@
 | `CS` | `11` | 片选 |
 | `DC` | `12` | 数据/命令选择 |
 | `RESET` | `46` | 复位（复位后需延时 ≥ 100 ms） |
-| `BACKLIGHT` | `14` | LEDC PWM 背光（20 kHz，高电平点亮） |
+| `BACKLIGHT` | `14` | LEDC PWM 背光（20 kHz，高电平点亮）；**无感自动息屏规范（默认 5 分钟）**：仅关背光 + 发 ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` 并暂停 SPI 刷屏，绝不进 CPU 睡眠、不断网、不停后台音乐与计时器；任意键/旋钮先亮屏并吞掉首击防误触，手电筒/摆件/常亮钟面/扫码配网自动豁免 |
 | `LCD_TE` | `13` | 屏幕垂直同步 Tearing Effect 信号（可选防撕裂） |
 
 **必配 11 组厂商初始化寄存器**（`esp_lcd_panel_init` 后发送，再调用 `esp_lcd_panel_invert_color(panel, true)`）：
