@@ -85,10 +85,10 @@
    - **无感自动息屏（默认 5 分钟，仅关屏不休眠，强制标配）**：
      - **与深度/超长待机职责分离**：日常无操作默认 **5 分钟**后自动进入「无感自动息屏」——仅关闭 `GPIO 14` 背光、发送 ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` 并暂停主循环 SPI 刷屏，**绝不进入 CPU 睡眠、绝不断开 Wi-Fi、绝不中断后台音乐播放与后台计时/提醒**（适合息屏听歌与桌面挂机省电）。
      - **防误触唤醒与设置项**：息屏后任意按键或旋钮动作**优先毫秒点亮屏幕并吞掉首次按键**（防止亮屏误触发暂停、返回或切歌）；在系统设置提供二级选择页（`30 秒 / 1 分钟 / 2 分钟 / 5 分钟 [默认] / 永不`，NVS 持久化）；手电筒、桌面摆件/常亮钟面、双码配网/登录扫码页自动暂缓息屏；后台提醒到点或长按 B ≥ 2 秒回启动器时自动亮屏。
-   - **长按 A 键（`GPIO 1`，1.5~2 秒）→ 主动进入超长待机**：
-     - **平时严禁自动进入超长待机/深度睡眠**；仅当用户主动长按 A 键 `1.5~2 秒` 时才触发进入全断网零射频超长待机（避免日常使用或息屏听歌时意外断网停歌）。
-     - **零射频省电动作**：依次停止并反初始化 Wi-Fi（`esp_wifi_disconnect` → `esp_wifi_stop` → `esp_wifi_deinit`）与蓝牙/BLE（`esp_bt_controller_disable` / `nimble_port_stop`）；关闭背光 `GPIO 14 = 0` + ST7789 `DISPOFF (0x28)` & `SLPIN (0x10)` + 功放 `GPIO 3 = 0` + 震动 `GPIO 4 = 0` + ES8311/I2S + 卸载 TF 卡与 SDMMC + 停止 ADC/定时器；**等待 A 键松手后再武装唤醒**。
-     - **全按键任意唤醒实现（硬件约束必读）**：因 Badge-5 LCD v2 的 `BTN_OK (GPIO 39)` 与 `BTN_B (GPIO 48)` 不在 ESP32-S3 RTC GPIO（`0~21`）范围内、无法触发 Deep Sleep `EXT0/EXT1`，统一采用 **全断网零射频深度 Light Sleep**：通过 `gpio_wakeup_enable()` 将 `GPIO 1 (A)`、`GPIO 39 (OK)`、`GPIO 48 (B)` 全部配置为 `GPIO_INTR_LOW_LEVEL` 唤醒源并调用 `esp_sleep_enable_gpio_wakeup()` 后进入 `esp_light_sleep_start()`（静态电流约 0.24 mA）。**无重启瞬时唤醒铁律**：`esp_light_sleep_start()` 唤醒后**严禁调用 `esp_restart()`**（会导致开机重启感），必须直接关闭唤醒中断、等按键松手并恢复 `SLPOUT/DISPON`、背光和 Wi-Fi，毫秒级无缝回到休眠前的原页面。
+   - **长按 A 键（`GPIO 1`，1.5~2 秒）→ 两级防过放超长待机（短时瞬醒 + 过夜自动微安级 Deep Sleep）**：
+     - **平时严禁自动进入超长待机**；仅当用户主动长按 A 键 `1.5~2 秒` 时进入**一级零射频 Light Sleep**，或电池供电检测到电压连续 5 秒 **`≤ 3.42 V`** 时强制进入**二级真 Deep Sleep 防锂电保护板 0V 锁死**。
+     - **外设彻底隔离动作**：停止并反初始化 Wi-Fi/NimBLE 射频；停止 `1 kHz` 旋钮采样定时器；休眠 ES8311 并用 ESP32-S3 硬件睡眠隔离（`gpio_sleep_sel_en` + `GPIO_MODE_DISABLE`）隔离 I2S/I2C/SPI/SDMMC/编码器引脚；对 QMI8658A 写 `CTRL7=0x00` 强制下电；拉低背光 `GPIO 14 = 0`、功放 `GPIO 3 = 0`（`gpio_hold_en`）、震动 `GPIO 4 = 0`（`gpio_hold_en`）；卸载 TF 卡；**等待 A 键松手后再武装唤醒**。
+     - **两级自动切换防过夜抽干（硬件防锁死铁律）**：① **一级待机（0~2 小时，短时放口袋）**：`esp_light_sleep_start()` 开启 `A/OK/B`（`GPIO 1/39/48`）全键低电平唤醒 + **每 30 分钟静默定时巡检电池电压**，按键后**严禁 `esp_restart()`**，直接毫秒级无缝恢复原页面；② **二级真 Deep Sleep（待机超 2 小时未插电，或电压 ≤ `3.42 V`）**：因 Light Sleep 仍须给 8 MB Octal PSRAM 供电，放一整夜易触发电池保护板 0V 锁死（物理开关也失灵、需插 USB 激活），自动调用 `bsp_audio_prepare_deep_sleep()` + `bsp_display_prepare_deep_sleep()` + `rtc_gpio_pullup_en(GPIO_NUM_1)` + `esp_sleep_enable_ext0_wakeup(GPIO_NUM_1, 0)` 进入真 **`esp_deep_sleep_start()`**（彻底断电 PSRAM/CPU，微安级待机，按 **A 键** 或拨电源开关随时开机；开机须先 `rtc_gpio_deinit(GPIO_NUM_1)` 与 `gpio_hold_dis`）。
    - **长按 B 键（`GPIO 48`，超过 5 秒）→ 提示 1 秒后直接自动重启进入魔盒启动器**：
      - 任意运行中的系统固件必须监听 B 键（`GPIO 48`）持续按下 ≥ 5 秒（建议按住 2 秒起在屏幕顶部或弹窗提示「继续按住将返回魔盒启动器」）；
      - 达到 5 秒后，屏幕提示 **「正在返回魔盒启动器...」** 停留 1 秒，向 Flash 地址 `0x00E6F000` 写入 4 字节一次性魔数 `"MBOO"`（`esp_flash_erase_region(NULL, 0x00E6F000, 4096)` + `esp_flash_write(NULL, "MBOO", 0x00E6F000, 4)`），随后调用 `esp_restart()`，Bootloader 会自动识别并擦除该标志，**免按键直接重启进入魔盒启动器**。
